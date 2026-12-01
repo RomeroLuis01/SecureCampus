@@ -5,6 +5,7 @@ import { studentRouter } from './student.route.js';
 import { groupRouter } from './group.route.js';
 import { gradeRouter } from './grade.route.js';
 import { requestRouter } from './request.route.js';
+import { teacherRouter } from './teacher.route.js';
 
 export const apiRouter = Router();
 
@@ -14,3 +15,4 @@ apiRouter.use(studentRouter);
 apiRouter.use(groupRouter);
 apiRouter.use(gradeRouter);
 apiRouter.use(requestRouter);
+apiRouter.use(teacherRouter);

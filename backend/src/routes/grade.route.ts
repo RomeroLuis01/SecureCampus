@@ -7,6 +7,8 @@ import { AppClientError } from '../middleware/errorHandler.js';
 
 export const gradeRouter = Router();
 
+const uuidParamSchema = z.string().uuid('ID de grupo inválido');
+
 const captureGradeSchema = z.object({
   inscripcionId: z.string().uuid('ID de inscripción inválido'),
   numeroParcial: z
@@ -23,7 +25,7 @@ const captureGradeSchema = z.object({
 /**
  * GET /api/v1/profesor/grupos/:grupoId/calificaciones
  * Retrieves group roster, configured partials, and student grade matrix.
- * Protected by requireAuth, PROFESOR role, and calificaciones.leer.asignadas.
+ * Protected by requireAuth, PROFESOR role, calificaciones.leer.asignadas, and active group assignment.
  */
 gradeRouter.get(
   '/profesor/grupos/:grupoId/calificaciones',
@@ -32,11 +34,18 @@ gradeRouter.get(
   requirePermissions('calificaciones.leer.asignadas'),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const grupoId = Array.isArray(req.params.grupoId) ? req.params.grupoId[0] : req.params.grupoId;
-      if (!grupoId) {
-        throw new AppClientError('ID de grupo requerido', 400);
+      const rawGrupoId = Array.isArray(req.params.grupoId) ? req.params.grupoId[0] : req.params.grupoId;
+      const parsedGrupoId = uuidParamSchema.safeParse(rawGrupoId);
+      if (!parsedGrupoId.success) {
+        throw new AppClientError('ID de grupo inválido', 400);
       }
-      const groupGrades = await getGroupGrades(grupoId);
+
+      const profesorPersonaId = req.user?.personaId;
+      if (!profesorPersonaId) {
+        throw new AppClientError('No se encontró identidad de profesor en la sesión', 400);
+      }
+
+      const groupGrades = await getGroupGrades(parsedGrupoId.data, profesorPersonaId);
       res.status(200).json(groupGrades);
     } catch (error) {
       next(error);
@@ -47,7 +56,7 @@ gradeRouter.get(
 /**
  * POST /api/v1/profesor/grupos/:grupoId/calificaciones/parcial
  * Captures a partial grade for a student and recalculates the integer final grade.
- * Protected by requireAuth, PROFESOR role, and calificaciones.escribir.asignadas.
+ * Protected by requireAuth, PROFESOR role, calificaciones.escribir.asignadas, and active group assignment.
  */
 gradeRouter.post(
   '/profesor/grupos/:grupoId/calificaciones/parcial',
@@ -56,6 +65,12 @@ gradeRouter.post(
   requirePermissions('calificaciones.escribir.asignadas'),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
+      const rawGrupoId = Array.isArray(req.params.grupoId) ? req.params.grupoId[0] : req.params.grupoId;
+      const parsedGrupoId = uuidParamSchema.safeParse(rawGrupoId);
+      if (!parsedGrupoId.success) {
+        throw new AppClientError('ID de grupo inválido', 400);
+      }
+
       const parsed = captureGradeSchema.safeParse(req.body);
       if (!parsed.success) {
         const errorMsg = parsed.error.issues?.[0]?.message || 'Datos de captura de calificación inválidos';
@@ -63,13 +78,16 @@ gradeRouter.post(
       }
 
       const profesorUsuarioId = req.user?.usuarioId;
-      if (!profesorUsuarioId) {
+      const profesorPersonaId = req.user?.personaId;
+      if (!profesorUsuarioId || !profesorPersonaId) {
         throw new AppClientError('No se encontró identidad de profesor en la sesión', 400);
       }
 
       const result = await capturePartialGrade({
         ...parsed.data,
+        grupoId: parsedGrupoId.data,
         profesorUsuarioId,
+        profesorPersonaId,
       });
 
       res.status(200).json(result);

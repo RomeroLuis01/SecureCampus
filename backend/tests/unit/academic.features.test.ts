@@ -154,10 +154,12 @@ describe('Academic Features & Security Audit Suite', () => {
     });
 
     it('4. Confirma que la captura de parciales devuelve y consulta de acuerdo con la configuración del grupo', async () => {
+      const grpUuid = '11111111-1111-4111-8111-111111111111';
+      const profPersonaUuid = '22222222-2222-4222-8222-222222222222';
       vi.spyOn(db, 'query')
         // 1: buscar grupo
         .mockResolvedValueOnce({
-          rows: [{ grupo_id: 'grp-4parc', clave_grupo: '7CV3', numero_parciales: 4 }],
+          rows: [{ grupo_id: grpUuid, clave_grupo: '7CV3', numero_parciales: 4, esta_autorizado: true }],
           command: 'SELECT',
           rowCount: 1,
           oid: 0,
@@ -194,7 +196,7 @@ describe('Academic Features & Security Audit Suite', () => {
           fields: [],
         });
 
-      const result = await getGroupPartialGrades('grp-4parc');
+      const result = await getGroupPartialGrades(grpUuid, profPersonaUuid);
       expect(result.numeroParciales).toBe(4);
       expect(result.estudiantes).toHaveLength(1);
       expect(result.estudiantes[0].parciales).toHaveLength(4);
@@ -202,14 +204,22 @@ describe('Academic Features & Security Audit Suite', () => {
     });
 
     it('5. Rechaza una calificación asociada a un parcial inexistente para el grupo', async () => {
+      const insUuid = '33333333-3333-4333-8333-333333333333';
+      const grpUuid = '44444444-4444-4444-8444-444444444444';
+      const profUsuarioUuid = '55555555-5555-4555-8555-555555555555';
+      const profPersonaUuid = '66666666-6666-4666-8666-666666666666';
+
       // Mock db para capturePartialGrade:
       // 1: consultar grupo e inscripción
       vi.spyOn(db, 'query').mockResolvedValueOnce({
         rows: [{
-          inscripcion_id: 'ins-101',
-          grupo_id: 'grp-2parc',
+          inscripcion_id: insUuid,
+          grupo_id: grpUuid,
           numero_parciales: 2, // El grupo sólo tiene 2 parciales
           inscripcion_estado: 'INSCRITO',
+          grupo_estado: 'ABIERTO',
+          periodo_estado: 'ACTIVO',
+          esta_autorizado: true,
         }],
         command: 'SELECT',
         rowCount: 1,
@@ -220,10 +230,12 @@ describe('Academic Features & Security Audit Suite', () => {
       // Intento de registrar parcial 3 en un grupo de 2 parciales
       await expect(
         capturePartialGrade({
-          inscripcionId: 'ins-101',
+          inscripcionId: insUuid,
+          grupoId: grpUuid,
           numeroParcial: 3,
           valor: 90,
-          profesorUsuarioId: 'prof-user-1',
+          profesorUsuarioId: profUsuarioUuid,
+          profesorPersonaId: profPersonaUuid,
         })
       ).rejects.toThrow(/El parcial 3 (no pertenece al grupo|excede)/);
     });
@@ -421,21 +433,30 @@ describe('Academic Features & Security Audit Suite', () => {
     });
 
     it('3. Rechaza parciales fuera del rango 0 a 100', async () => {
+      const insUuid = '33333333-3333-4333-8333-333333333333';
+      const grpUuid = '44444444-4444-4444-8444-444444444444';
+      const profUsuarioUuid = '55555555-5555-4555-8555-555555555555';
+      const profPersonaUuid = '66666666-6666-4666-8666-666666666666';
+
       await expect(
         capturePartialGrade({
-          inscripcionId: 'ins-1',
+          inscripcionId: insUuid,
+          grupoId: grpUuid,
           numeroParcial: 1,
           valor: 105,
-          profesorUsuarioId: 'prof-1',
+          profesorUsuarioId: profUsuarioUuid,
+          profesorPersonaId: profPersonaUuid,
         })
       ).rejects.toThrow('La calificación debe ser un valor numérico entre 0 y 100');
 
       await expect(
         capturePartialGrade({
-          inscripcionId: 'ins-1',
+          inscripcionId: insUuid,
+          grupoId: grpUuid,
           numeroParcial: 1,
           valor: -5,
-          profesorUsuarioId: 'prof-1',
+          profesorUsuarioId: profUsuarioUuid,
+          profesorPersonaId: profPersonaUuid,
         })
       ).rejects.toThrow('La calificación debe ser un valor numérico entre 0 y 100');
     });
@@ -453,9 +474,22 @@ describe('Academic Features & Security Audit Suite', () => {
     });
 
     it('5. Modificar un parcial actualiza la calificación final de manera consistente', async () => {
+      const insUuid = '33333333-3333-4333-8333-333333333333';
+      const grpUuid = '44444444-4444-4444-8444-444444444444';
+      const profUsuarioUuid = '55555555-5555-4555-8555-555555555555';
+      const profPersonaUuid = '66666666-6666-4666-8666-666666666666';
+
       vi.spyOn(db, 'query')
         .mockResolvedValueOnce({
-          rows: [{ inscripcion_id: 'ins-1', grupo_id: 'grp-1', numero_parciales: 3, inscripcion_estado: 'INSCRITO' }],
+          rows: [{
+            inscripcion_id: insUuid,
+            grupo_id: grpUuid,
+            numero_parciales: 3,
+            inscripcion_estado: 'INSCRITO',
+            grupo_estado: 'ABIERTO',
+            periodo_estado: 'ACTIVO',
+            esta_autorizado: true,
+          }],
           command: 'SELECT',
           rowCount: 1,
           oid: 0,
@@ -488,10 +522,12 @@ describe('Academic Features & Security Audit Suite', () => {
         });
 
       const res = await capturePartialGrade({
-        inscripcionId: 'ins-1',
+        inscripcionId: insUuid,
+        grupoId: grpUuid,
         numeroParcial: 3,
         valor: 95,
-        profesorUsuarioId: 'prof-1',
+        profesorUsuarioId: profUsuarioUuid,
+        profesorPersonaId: profPersonaUuid,
       });
 
       expect(res.calificacionFinal).toBe(88); // round((80+90+95)/3) = round(88.33) = 88

@@ -71,7 +71,124 @@ export interface RequestTypeItem {
   descripcion: string | null;
 }
 
+export interface TeacherGroupSchedule {
+  diaSemana: number;
+  nombreDia: string;
+  horaInicio: string;
+  horaFin: string;
+  aula: string | null;
+}
+
+export interface TeacherAssignedGroup {
+  grupoId: string;
+  claveGrupo: string;
+  estado: 'PLANEADO' | 'ABIERTO' | 'CERRADO' | 'CANCELADO';
+  numeroParciales: number;
+  cupoMaximo: number | null;
+  inscritos: number;
+  lugaresDisponibles: number | null;
+  materia: {
+    materiaId: string;
+    codigo: string;
+    nombre: string;
+    creditos: number;
+    semestre: number | null;
+  };
+  carrera: {
+    carreraId: string;
+    codigo: string;
+    nombre: string;
+  };
+  periodo: {
+    periodoAcademicoId: string;
+    codigo: string;
+    nombre: string;
+    fechaInicio: string;
+    fechaFin: string;
+    estado: 'PLANEADO' | 'ACTIVO' | 'CERRADO' | 'CANCELADO';
+  };
+  horarios: TeacherGroupSchedule[];
+}
+
+export interface TeacherGroupStudentItem {
+  inscripcionId: string;
+  alumnoId: string;
+  matricula: string;
+  nombreCompleto: string;
+  estadoInscripcion: 'INSCRITO' | 'COMPLETADA';
+}
+
+export interface TeacherGroupStudentsResponse {
+  grupoId: string;
+  claveGrupo: string;
+  alumnos: TeacherGroupStudentItem[];
+  total: number;
+}
+
+export interface TeacherGroupGradeRow {
+  inscripcionId: string;
+  alumnoId: string;
+  matricula: string;
+  nombreCompleto: string;
+  numeroParcialesConfigurados: number;
+  parciales: PartialGradeItem[];
+  calificacionFinal: number | null;
+  estadoCalificacion: 'PENDIENTE' | 'CAPTURADA';
+  estadoAprobacion: 'APROBADA' | 'REPROBADA' | 'PENDIENTE';
+}
+
+export interface TeacherGroupGradesResponse {
+  grupoId: string;
+  claveGrupo: string;
+  numeroParciales: number;
+  estudiantes: TeacherGroupGradeRow[];
+}
+
+export interface CapturePartialGradePayload {
+  inscripcionId: string;
+  numeroParcial: number;
+  valorCalificacion: number;
+}
+
+export interface CapturePartialGradeResponse {
+  inscripcionId: string;
+  numeroParcial: number;
+  valorCalificacion: number;
+  calificacionFinal: number | null;
+  estadoCalificacion: 'PENDIENTE' | 'CAPTURADA';
+  estadoFinal: 'PENDIENTE' | 'CAPTURADA';
+}
+
 const API_BASE = '/api/v1';
+
+async function parseAcademicResponse<T>(
+  response: Response,
+  fallbackErrorMessage: string,
+  forbiddenMessage = 'Acceso denegado: permisos insuficientes'
+): Promise<T> {
+  if (response.status === 401) {
+    throw new AuthApiError('Sesión requerida o expirada', 401);
+  }
+
+  const data = await response.json().catch(() => ({}));
+
+  if (response.status === 403) {
+    const message = data?.error?.message || forbiddenMessage;
+    throw new AuthApiError(message, 403);
+  }
+
+  if (response.status === 404) {
+    const message = data?.error?.message || 'Recurso no encontrado';
+    throw new AuthApiError(message, 404);
+  }
+
+  if (!response.ok) {
+    const message = data?.error?.message || `${fallbackErrorMessage} (${response.status})`;
+    throw new AuthApiError(message, response.status);
+  }
+
+  return data as T;
+}
 
 /**
  * Fetches real grades and academic periods for the authenticated student.
@@ -208,4 +325,92 @@ export async function getActiveRequestTypes(): Promise<RequestTypeItem[]> {
 
   const data = await response.json();
   return data as RequestTypeItem[];
+}
+
+/**
+ * Fetches academic groups, subjects, schedules, and occupancy assigned to the authenticated professor.
+ * Sends HttpOnly session cookie automatically and relies exclusively on backend session identity.
+ */
+export async function getTeacherAssignedGroups(): Promise<TeacherAssignedGroup[]> {
+  const response = await fetch(`${API_BASE}/profesor/grupos`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+
+  return parseAcademicResponse<TeacherAssignedGroup[]>(
+    response,
+    'Error al consultar grupos asignados',
+    'Acceso denegado: rol o permisos de profesor requeridos'
+  );
+}
+
+/**
+ * Fetches enrolled students for a specific academic group assigned to the authenticated professor.
+ * Sends HttpOnly session cookie automatically.
+ */
+export async function getTeacherGroupStudents(
+  grupoId: string
+): Promise<TeacherGroupStudentsResponse> {
+  const response = await fetch(
+    `${API_BASE}/profesor/grupos/${encodeURIComponent(grupoId)}/alumnos`,
+    {
+      method: 'GET',
+      credentials: 'include',
+    }
+  );
+
+  return parseAcademicResponse<TeacherGroupStudentsResponse>(
+    response,
+    'Error al consultar alumnos del grupo',
+    'Acceso denegado: no tiene autorización para consultar este grupo'
+  );
+}
+
+/**
+ * Fetches partial and final grades for all students in an assigned group.
+ * Sends HttpOnly session cookie automatically.
+ */
+export async function getTeacherGroupGrades(
+  grupoId: string
+): Promise<TeacherGroupGradesResponse> {
+  const response = await fetch(
+    `${API_BASE}/profesor/grupos/${encodeURIComponent(grupoId)}/calificaciones`,
+    {
+      method: 'GET',
+      credentials: 'include',
+    }
+  );
+
+  return parseAcademicResponse<TeacherGroupGradesResponse>(
+    response,
+    'Error al consultar calificaciones del grupo',
+    'Acceso denegado: no tiene autorización para consultar las calificaciones de este grupo'
+  );
+}
+
+/**
+ * Captures or updates a single partial grade for a student enrollment in an assigned group.
+ * Sends HttpOnly session cookie automatically and relies exclusively on server-side identity.
+ */
+export async function capturePartialGrade(
+  grupoId: string,
+  payload: CapturePartialGradePayload
+): Promise<CapturePartialGradeResponse> {
+  const response = await fetch(
+    `${API_BASE}/profesor/grupos/${encodeURIComponent(grupoId)}/calificaciones/parcial`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    }
+  );
+
+  return parseAcademicResponse<CapturePartialGradeResponse>(
+    response,
+    'Error al guardar la calificación parcial',
+    'Acceso denegado: no tiene autorización para capturar calificaciones en este grupo'
+  );
 }

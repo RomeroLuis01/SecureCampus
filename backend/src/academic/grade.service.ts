@@ -1,5 +1,11 @@
-import { query } from '../config/database.js';
+import { query, withUserTransaction } from '../config/database.js';
 import { AppClientError } from '../middleware/errorHandler.js';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidUuid(value: string | undefined | null): value is string {
+  return typeof value === 'string' && UUID_REGEX.test(value.trim());
+}
 
 export interface PartialGradeItem {
   numeroParcial: number;
@@ -89,16 +95,18 @@ export function calculateFinalGrade(
 }
 
 /**
- * Captures or updates a single partial grade for an enrollment.
- * Validates that the partial belongs to the group and recalculates the integer final grade.
+ * Captures or updates a single partial grade for an enrollment within an atomic user transaction.
+ * Validates UUIDs, teacher assignment to the group, enrollment-to-group membership,
+ * active academic group/period states, and recalculates the integer final grade.
  */
 export async function capturePartialGrade(params: {
   inscripcionId: string;
+  grupoId: string;
   numeroParcial: number;
   valorCalificacion?: number;
   valor?: number;
-  profesorUsuarioId?: string;
-  evaluadorId?: string;
+  profesorUsuarioId: string;
+  profesorPersonaId: string;
 }): Promise<{
   inscripcionId: string;
   numeroParcial: number;
@@ -107,9 +115,20 @@ export async function capturePartialGrade(params: {
   estadoCalificacion: 'PENDIENTE' | 'CAPTURADA';
   estadoFinal: 'PENDIENTE' | 'CAPTURADA';
 }> {
-  const { inscripcionId, numeroParcial } = params;
+  const { inscripcionId, grupoId, numeroParcial, profesorUsuarioId, profesorPersonaId } = params;
   const valorCalificacion = params.valorCalificacion !== undefined ? params.valorCalificacion : params.valor!;
-  const profesorUsuarioId = params.profesorUsuarioId || params.evaluadorId || 'sistema';
+
+  if (!isValidUuid(grupoId)) {
+    throw new AppClientError('ID de grupo inválido', 400);
+  }
+
+  if (!isValidUuid(inscripcionId)) {
+    throw new AppClientError('ID de inscripción inválido', 400);
+  }
+
+  if (!isValidUuid(profesorUsuarioId) || !isValidUuid(profesorPersonaId)) {
+    throw new AppClientError('Identidad de profesor inválida', 400);
+  }
 
   if (
     typeof numeroParcial !== 'number' ||
@@ -129,151 +148,220 @@ export async function capturePartialGrade(params: {
     throw new AppClientError('La calificación debe ser un valor numérico entre 0 y 100', 400);
   }
 
-  // Verify enrollment and group configuration
-  const enrollmentInfo = await query<{
-    inscripcion_id: string;
-    grupo_id: string;
-    numero_parciales: number;
-    inscripcion_estado: string;
-  }>(
-    `SELECT i.inscripcion_id, i.grupo_id, g.numero_parciales, i.estado AS inscripcion_estado
-     FROM academico.inscripciones i
-     JOIN academico.grupos g ON g.grupo_id = i.grupo_id
-     WHERE i.inscripcion_id = $1`,
-    [inscripcionId]
-  );
-
-  if (enrollmentInfo.rows.length === 0) {
-    throw new AppClientError('Inscripción no encontrada', 404);
-  }
-
-  const row = enrollmentInfo.rows[0];
-
-  if (numeroParcial > row.numero_parciales) {
-    throw new AppClientError(
-      `El parcial ${numeroParcial} no pertenece al grupo: el grupo solo tiene ${row.numero_parciales} parcial(es) configurados`,
-      400
+  return withUserTransaction(profesorUsuarioId, async (client) => {
+    // 1. Verify enrollment, group membership, academic states, and active teacher assignment
+    const enrollmentInfo = await client.query<{
+      inscripcion_id: string;
+      grupo_id: string;
+      numero_parciales: number;
+      inscripcion_estado: string;
+      grupo_estado: string;
+      periodo_estado: string;
+      esta_autorizado: boolean;
+    }>(
+      `SELECT
+         i.inscripcion_id,
+         i.grupo_id,
+         g.numero_parciales,
+         i.estado AS inscripcion_estado,
+         g.estado AS grupo_estado,
+         pa.estado AS periodo_estado,
+         EXISTS (
+           SELECT 1
+           FROM academico.v_grupos_autorizados_profesor vapg
+           JOIN academico.profesores p ON p.profesor_id = vapg.profesor_id
+           WHERE vapg.grupo_id = g.grupo_id
+             AND p.persona_id = $2
+             AND p.estado = 'ACTIVO'
+         ) AS esta_autorizado
+       FROM academico.inscripciones i
+       JOIN academico.grupos g ON g.grupo_id = i.grupo_id
+       JOIN academico.periodos_academicos pa ON pa.periodo_academico_id = g.periodo_academico_id
+       WHERE i.inscripcion_id = $1`,
+      [inscripcionId, profesorPersonaId]
     );
-  }
 
-  if (!['INSCRITO', 'COMPLETADA'].includes(row.inscripcion_estado)) {
-    throw new AppClientError(
-      `No se puede capturar calificación: la inscripción se encuentra en estado ${row.inscripcion_estado}`,
-      400
-    );
-  }
+    if (enrollmentInfo.rows.length === 0) {
+      throw new AppClientError('Inscripción no encontrada', 404);
+    }
 
-  // 1. Upsert partial grade
-  await query(
-    `INSERT INTO academico.calificaciones_parciales (
-       inscripcion_id,
-       numero_parcial,
-       valor_calificacion,
-       estado,
-       capturada_por_usuario_id,
-       capturada_en,
-       actualizada_por_usuario_id
-     )
-     VALUES ($1, $2, $3, 'CAPTURADA', $4, CURRENT_TIMESTAMP, $4)
-     ON CONFLICT (inscripcion_id, numero_parcial) DO UPDATE
-     SET valor_calificacion = EXCLUDED.valor_calificacion,
-         estado = 'CAPTURADA',
-         actualizada_por_usuario_id = EXCLUDED.actualizada_por_usuario_id,
-         capturada_por_usuario_id = COALESCE(academico.calificaciones_parciales.capturada_por_usuario_id, EXCLUDED.capturada_por_usuario_id),
-         capturada_en = COALESCE(academico.calificaciones_parciales.capturada_en, EXCLUDED.capturada_en),
-         actualizado_en = CURRENT_TIMESTAMP`,
-    [inscripcionId, numeroParcial, valorCalificacion, profesorUsuarioId]
-  );
+    const row = enrollmentInfo.rows[0];
 
-  // 2. Query all partial grades for this enrollment
-  const allPartialsQuery = await query<{
-    numero_parcial: number;
-    valor_calificacion: string | number | null;
-    estado: string;
-  }>(
-    `SELECT numero_parcial, valor_calificacion, estado
-     FROM academico.calificaciones_parciales
-     WHERE inscripcion_id = $1`,
-    [inscripcionId]
-  );
+    if (row.grupo_id !== grupoId) {
+      throw new AppClientError('La inscripción no pertenece al grupo especificado', 403);
+    }
 
-  const partialsList = allPartialsQuery.rows.map((p) => ({
-    numeroParcial: p.numero_parcial,
-    valor: p.valor_calificacion !== null ? parseFloat(String(p.valor_calificacion)) : null,
-    estado: p.estado,
-  }));
+    if (!row.esta_autorizado) {
+      throw new AppClientError(
+        'Acceso denegado: no tiene asignación vigente para capturar calificaciones en este grupo',
+        403
+      );
+    }
 
-  // 3. Calculate final grade according to confirmed institutional policy
-  const calculation = calculateFinalGrade(partialsList, row.numero_parciales);
+    if (row.grupo_estado !== 'ABIERTO') {
+      throw new AppClientError(
+        `No se puede capturar calificación: el grupo se encuentra en estado ${row.grupo_estado}`,
+        400
+      );
+    }
 
-  // 4. Synchronize authoritative final grade in academico.calificaciones
-  if (calculation.estado === 'CAPTURADA' && calculation.calificacionFinal !== null) {
-    await query(
-      `INSERT INTO academico.calificaciones (
+    if (row.periodo_estado !== 'ACTIVO') {
+      throw new AppClientError(
+        `No se puede capturar calificación: el periodo académico se encuentra en estado ${row.periodo_estado}`,
+        400
+      );
+    }
+
+    if (numeroParcial > row.numero_parciales) {
+      throw new AppClientError(
+        `El parcial ${numeroParcial} no pertenece al grupo: el grupo solo tiene ${row.numero_parciales} parcial(es) configurados`,
+        400
+      );
+    }
+
+    if (!['INSCRITO', 'COMPLETADA'].includes(row.inscripcion_estado)) {
+      throw new AppClientError(
+        `No se puede capturar calificación: la inscripción se encuentra en estado ${row.inscripcion_estado}`,
+        400
+      );
+    }
+
+    // 2. Upsert partial grade
+    await client.query(
+      `INSERT INTO academico.calificaciones_parciales (
          inscripcion_id,
+         numero_parcial,
          valor_calificacion,
          estado,
          capturada_por_usuario_id,
          capturada_en,
          actualizada_por_usuario_id
        )
-       VALUES ($1, $2, 'CAPTURADA', $3, CURRENT_TIMESTAMP, $3)
-       ON CONFLICT (inscripcion_id) DO UPDATE
+       VALUES ($1, $2, $3, 'CAPTURADA', $4, CURRENT_TIMESTAMP, $4)
+       ON CONFLICT (inscripcion_id, numero_parcial) DO UPDATE
        SET valor_calificacion = EXCLUDED.valor_calificacion,
            estado = 'CAPTURADA',
            actualizada_por_usuario_id = EXCLUDED.actualizada_por_usuario_id,
-           capturada_por_usuario_id = COALESCE(academico.calificaciones.capturada_por_usuario_id, EXCLUDED.capturada_por_usuario_id),
-           capturada_en = COALESCE(academico.calificaciones.capturada_en, EXCLUDED.capturada_en),
+           capturada_por_usuario_id = COALESCE(academico.calificaciones_parciales.capturada_por_usuario_id, EXCLUDED.capturada_por_usuario_id),
+           capturada_en = COALESCE(academico.calificaciones_parciales.capturada_en, EXCLUDED.capturada_en),
            actualizado_en = CURRENT_TIMESTAMP`,
-      [inscripcionId, calculation.calificacionFinal, profesorUsuarioId]
+      [inscripcionId, numeroParcial, valorCalificacion, profesorUsuarioId]
     );
-  } else {
-    // If pending, preserve pending final state
-    await query(
-      `INSERT INTO academico.calificaciones (
-         inscripcion_id,
-         valor_calificacion,
-         estado,
-         capturada_por_usuario_id,
-         capturada_en
-       )
-       VALUES ($1, NULL, 'PENDIENTE', NULL, NULL)
-       ON CONFLICT (inscripcion_id) DO UPDATE
-       SET valor_calificacion = NULL,
-           estado = 'PENDIENTE',
-           actualizado_en = CURRENT_TIMESTAMP`,
+
+    // 3. Query all partial grades for this enrollment
+    const allPartialsQuery = await client.query<{
+      numero_parcial: number;
+      valor_calificacion: string | number | null;
+      estado: string;
+    }>(
+      `SELECT numero_parcial, valor_calificacion, estado
+       FROM academico.calificaciones_parciales
+       WHERE inscripcion_id = $1`,
       [inscripcionId]
     );
-  }
 
-  return {
-    inscripcionId,
-    numeroParcial,
-    valorCalificacion,
-    calificacionFinal: calculation.calificacionFinal,
-    estadoCalificacion: calculation.estado,
-    estadoFinal: calculation.estado,
-  };
+    const partialsList = allPartialsQuery.rows.map((p) => ({
+      numeroParcial: p.numero_parcial,
+      valor: p.valor_calificacion !== null ? parseFloat(String(p.valor_calificacion)) : null,
+      estado: p.estado,
+    }));
+
+    // 4. Calculate final grade according to confirmed institutional policy
+    const calculation = calculateFinalGrade(partialsList, row.numero_parciales);
+
+    // 5. Synchronize authoritative final grade in academico.calificaciones
+    if (calculation.estado === 'CAPTURADA' && calculation.calificacionFinal !== null) {
+      await client.query(
+        `INSERT INTO academico.calificaciones (
+           inscripcion_id,
+           valor_calificacion,
+           estado,
+           capturada_por_usuario_id,
+           capturada_en,
+           actualizada_por_usuario_id
+         )
+         VALUES ($1, $2, 'CAPTURADA', $3, CURRENT_TIMESTAMP, $3)
+         ON CONFLICT (inscripcion_id) DO UPDATE
+         SET valor_calificacion = EXCLUDED.valor_calificacion,
+             estado = 'CAPTURADA',
+             actualizada_por_usuario_id = EXCLUDED.actualizada_por_usuario_id,
+             capturada_por_usuario_id = COALESCE(academico.calificaciones.capturada_por_usuario_id, EXCLUDED.capturada_por_usuario_id),
+             capturada_en = COALESCE(academico.calificaciones.capturada_en, EXCLUDED.capturada_en),
+             actualizado_en = CURRENT_TIMESTAMP`,
+        [inscripcionId, calculation.calificacionFinal, profesorUsuarioId]
+      );
+    } else {
+      // If pending, preserve pending final state
+      await client.query(
+        `INSERT INTO academico.calificaciones (
+           inscripcion_id,
+           valor_calificacion,
+           estado,
+           capturada_por_usuario_id,
+           capturada_en
+         )
+         VALUES ($1, NULL, 'PENDIENTE', NULL, NULL)
+         ON CONFLICT (inscripcion_id) DO UPDATE
+         SET valor_calificacion = NULL,
+             estado = 'PENDIENTE',
+             actualizado_en = CURRENT_TIMESTAMP`,
+        [inscripcionId]
+      );
+    }
+
+    return {
+      inscripcionId,
+      numeroParcial,
+      valorCalificacion,
+      calificacionFinal: calculation.calificacionFinal,
+      estadoCalificacion: calculation.estado,
+      estadoFinal: calculation.estado,
+    };
+  });
 }
 
 /**
- * Retrieves all grades and partials for students in a specific group.
+ * Retrieves all grades and partials for students in a specific group,
+ * verifying that the authenticated professor has an active assignment to that group.
  */
-export async function getGroupGrades(grupoId: string): Promise<{
+export async function getGroupGrades(
+  grupoId: string,
+  profesorPersonaId: string
+): Promise<{
   grupoId: string;
   claveGrupo: string;
   numeroParciales: number;
   estudiantes: StudentGroupGradeRow[];
 }> {
+  if (!isValidUuid(grupoId)) {
+    throw new AppClientError('ID de grupo inválido', 400);
+  }
+
+  if (!isValidUuid(profesorPersonaId)) {
+    throw new AppClientError('Identidad de profesor inválida', 400);
+  }
+
   const groupQuery = await query<{
     grupo_id: string;
     clave_grupo: string;
     numero_parciales: number;
+    esta_autorizado: boolean;
   }>(
-    `SELECT grupo_id, clave_grupo, numero_parciales
-     FROM academico.grupos
-     WHERE grupo_id = $1`,
-    [grupoId]
+    `SELECT
+       g.grupo_id,
+       g.clave_grupo,
+       g.numero_parciales,
+       EXISTS (
+         SELECT 1
+         FROM academico.v_grupos_autorizados_profesor vapg
+         JOIN academico.profesores p ON p.profesor_id = vapg.profesor_id
+         WHERE vapg.grupo_id = g.grupo_id
+           AND p.persona_id = $2
+           AND p.estado = 'ACTIVO'
+       ) AS esta_autorizado
+     FROM academico.grupos g
+     WHERE g.grupo_id = $1`,
+    [grupoId, profesorPersonaId]
   );
 
   if (groupQuery.rows.length === 0) {
@@ -281,6 +369,13 @@ export async function getGroupGrades(grupoId: string): Promise<{
   }
 
   const groupInfo = groupQuery.rows[0];
+
+  if (!groupInfo.esta_autorizado) {
+    throw new AppClientError(
+      'Acceso denegado: no tiene asignación vigente para consultar este grupo',
+      403
+    );
+  }
 
   const studentsSql = `
     SELECT 
