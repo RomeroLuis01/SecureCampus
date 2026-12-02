@@ -43,7 +43,7 @@ export interface UpdateGroupInput {
 export async function createAcademicGroup(input: CreateGroupInput): Promise<AcademicGroupItem> {
   const { periodoAcademicoId, cupoMaximo, numeroParciales } = input;
   const claveGrupo = (input.claveGrupo || input.clave || '').trim();
-  const carreraMateriaId = input.carreraMateriaId || input.materiaId || 'cm-default';
+  const carreraMateriaId = (input.carreraMateriaId || input.materiaId || '').trim();
 
   if (!claveGrupo) {
     throw new AppClientError('La clave de grupo es obligatoria y no puede estar vacía', 400);
@@ -65,6 +65,11 @@ export async function createAcademicGroup(input: CreateGroupInput): Promise<Acad
     if (!Number.isInteger(cupoMaximo) || cupoMaximo <= 0) {
       throw new AppClientError('El cupo máximo debe ser un entero positivo', 400);
     }
+  }
+
+  // Sin valor por defecto: un grupo siempre pertenece a una materia real del plan de estudios.
+  if (!carreraMateriaId) {
+    throw new AppClientError('La materia del plan de estudios es obligatoria', 400);
   }
 
   const sql = `

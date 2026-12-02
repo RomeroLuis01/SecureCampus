@@ -1,0 +1,165 @@
+/**
+ * Semilla de desarrollo del módulo Jefe de Carrera (Wowa).
+ *
+ * Agrega una SEGUNDA carrera (IGE) con su propio Jefe de Carrera, una materia en su plan
+ * y un grupo en el periodo activo. Sin una segunda carrera no se puede demostrar que un
+ * jefe NO puede consultar ni modificar datos de otra carrera (IDOR/BOLA).
+ *
+ * Requisitos: haber ejecutado antes `npm run db:seed` (crea ISC, periodos y usuarios base).
+ * Reutiliza las capas de seguridad SEC-05 de seed-dev-users.ts (entorno + sonda en vivo),
+ * por lo que solo puede ejecutarse contra una base local de desarrollo.
+ *
+ * Uso: ALLOW_DEV_SEEDS=true NODE_ENV=development npx tsx scripts/seed-jefe-dev.ts
+ */
+import type { PoolClient } from 'pg';
+import { pool, closePool } from '../backend/src/config/database.js';
+import { hashPassword } from '../backend/src/auth/argon2.service.js';
+import {
+  validateSeedEnvironment,
+  verifyDatabaseDestination,
+  sanitizeConnectionUrl,
+  SeedSecurityError,
+} from './seed-dev-users.js';
+
+export const JEFE_IGE_CORREO = 'l.herrera@securecampus.edu';
+
+export interface SeedJefeDevResult {
+  success: boolean;
+  carreraCodigo: string;
+  jefeCorreo: string;
+  grupoClave: string;
+}
+
+export async function seedJefeDev(options?: {
+  client?: Pick<PoolClient, 'query' | 'release'>;
+  env?: Record<string, string | undefined>;
+  skipClosePool?: boolean;
+}): Promise<SeedJefeDevResult> {
+  const envSource = options?.env ?? process.env;
+
+  // Capa 1: entorno de desarrollo explícito (NODE_ENV, ALLOW_DEV_SEEDS, host local, rol app)
+  const validatedConfig = validateSeedEnvironment(envSource);
+
+  const client = options?.client ?? (await pool.connect());
+  let inTransaction = false;
+
+  try {
+    // Capa 2: sonda en vivo del destino antes de cualquier escritura
+    await verifyDatabaseDestination(client, validatedConfig);
+
+    console.log('\n--- Sembrando datos del módulo Jefe de Carrera (segunda carrera IGE) ---');
+
+    await client.query('BEGIN');
+    inTransaction = true;
+
+    // Prerrequisito: periodo activo creado por la semilla base
+    const periodoRes = await client.query<{ periodo_academico_id: string }>(
+      `SELECT periodo_academico_id FROM academico.periodos_academicos WHERE codigo = '2026-B'`
+    );
+    const periodoActivoId = periodoRes.rows[0]?.periodo_academico_id;
+    if (!periodoActivoId) {
+      throw new Error('Falta el periodo 2026-B. Ejecuta primero `npm run db:seed`.');
+    }
+
+    // 1. Segunda carrera
+    const carreraRes = await client.query<{ carrera_id: string }>(
+      `INSERT INTO nucleo.carreras (codigo, nombre, descripcion, estado)
+       VALUES ('IGE', 'Ingeniería en Gestión Empresarial', 'Carrera de Gestión Empresarial', 'ACTIVA')
+       ON CONFLICT (codigo) DO UPDATE SET nombre = EXCLUDED.nombre
+       RETURNING carrera_id`
+    );
+    const carreraId = carreraRes.rows[0].carrera_id;
+
+    // 2. Jefe de Carrera de IGE (rol acotado a su carrera)
+    const passJefe = await hashPassword('JefeGestion2026!');
+    const persona = await client.query<{ persona_id: string }>(
+      `INSERT INTO nucleo.personas (nombres, apellido_paterno, correo)
+       VALUES ('Lucía', 'Herrera', $1)
+       ON CONFLICT (lower(correo)) DO UPDATE SET nombres = EXCLUDED.nombres
+       RETURNING persona_id`,
+      [JEFE_IGE_CORREO]
+    );
+    const usuario = await client.query<{ usuario_id: string }>(
+      `INSERT INTO seguridad.usuarios (persona_id, sujeto_identidad, estado)
+       VALUES ($1, NULL, 'ACTIVO')
+       ON CONFLICT (persona_id) DO UPDATE SET estado = 'ACTIVO'
+       RETURNING usuario_id`,
+      [persona.rows[0].persona_id]
+    );
+    const usuarioId = usuario.rows[0].usuario_id;
+    await client.query(
+      `INSERT INTO seguridad.credenciales (usuario_id, password_hash, estado)
+       VALUES ($1, $2, 'ACTIVO')
+       ON CONFLICT (usuario_id) DO UPDATE SET password_hash = EXCLUDED.password_hash`,
+      [usuarioId, passJefe]
+    );
+    await client.query(
+      `INSERT INTO seguridad.usuarios_roles (usuario_id, rol_id, carrera_id, asignado_por_usuario_id)
+       SELECT $1, rol_id, $2, NULL FROM seguridad.roles WHERE codigo = 'JEFE_CARRERA'
+       ON CONFLICT DO NOTHING`,
+      [usuarioId, carreraId]
+    );
+
+    // 3. Materia del plan IGE
+    const materiaRes = await client.query<{ materia_id: string }>(
+      `INSERT INTO academico.materias (codigo, nombre, creditos, estado)
+       VALUES ('GE-501', 'Contabilidad de Costos', 6, 'ACTIVA')
+       ON CONFLICT (codigo) DO UPDATE SET nombre = EXCLUDED.nombre
+       RETURNING materia_id`
+    );
+    const cmRes = await client.query<{ carrera_materia_id: string }>(
+      `INSERT INTO academico.carreras_materias (carrera_id, materia_id, semestre, es_obligatoria)
+       VALUES ($1, $2, 5, true)
+       ON CONFLICT (carrera_id, materia_id) DO UPDATE SET semestre = EXCLUDED.semestre
+       RETURNING carrera_materia_id`,
+      [carreraId, materiaRes.rows[0].materia_id]
+    );
+
+    // 4. Grupo de IGE en el periodo activo (objetivo de las pruebas de IDOR desde ISC)
+    await client.query(
+      `INSERT INTO academico.grupos (carrera_materia_id, periodo_academico_id, clave_grupo, cupo_maximo, estado)
+       VALUES ($1, $2, 'G-501A', 25, 'ABIERTO')
+       ON CONFLICT (carrera_materia_id, periodo_academico_id, clave_grupo) DO UPDATE SET estado = 'ABIERTO'`,
+      [cmRes.rows[0].carrera_materia_id, periodoActivoId]
+    );
+
+    await client.query('COMMIT');
+    inTransaction = false;
+    console.log(`ÉXITO: carrera IGE, jefe ${JEFE_IGE_CORREO} y grupo G-501A sembrados.`);
+
+    return { success: true, carreraCodigo: 'IGE', jefeCorreo: JEFE_IGE_CORREO, grupoClave: 'G-501A' };
+  } catch (error) {
+    if (inTransaction) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignorar error secundario de rollback
+      }
+    }
+    const message = error instanceof Error ? sanitizeConnectionUrl(error.message) : 'Error desconocido';
+    console.error(`\n[Semillas Jefe Error] ${message}`);
+    throw error;
+  } finally {
+    if (typeof client.release === 'function') {
+      client.release();
+    }
+    if (!options?.skipClosePool && !options?.client) {
+      await closePool();
+    }
+  }
+}
+
+const isDirectCliExecution =
+  process.argv[1] &&
+  (process.argv[1].endsWith('seed-jefe-dev.ts') || process.argv[1].endsWith('seed-jefe-dev.js'));
+
+if (isDirectCliExecution) {
+  seedJefeDev()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      const code = err instanceof SeedSecurityError ? err.code : 'UNKNOWN';
+      const msg = err instanceof Error ? sanitizeConnectionUrl(err.message) : 'Error desconocido';
+      console.error(`\n[ABORTADO SEC-05 (${code})]: ${msg}`);
+      process.exit(1);
+    });
+}

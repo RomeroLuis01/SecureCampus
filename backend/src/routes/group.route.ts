@@ -7,6 +7,11 @@ import {
   updateAcademicGroup,
   getAcademicGroupById,
 } from '../academic/group.service.js';
+import {
+  resolveCarreraScope,
+  assertCarreraMateriaInScope,
+  assertGrupoInScope,
+} from '../academic/jefe.scope.js';
 import { AppClientError } from '../middleware/errorHandler.js';
 
 export const groupRouter = Router();
@@ -33,10 +38,26 @@ const updateGroupSchema = z.object({
     .optional(),
 });
 
+const grupoIdSchema = z.string().uuid();
+
+/**
+ * Lee y valida :grupoId. Un ID mal formado responde 400 en lugar de llegar a PostgreSQL
+ * (que respondería con un error de tipo uuid y terminaría en 500).
+ */
+function parseGrupoId(req: Request): string {
+  const raw = Array.isArray(req.params.grupoId) ? req.params.grupoId[0] : req.params.grupoId;
+  const parsed = grupoIdSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new AppClientError('ID de grupo inválido', 400);
+  }
+  return parsed.data;
+}
+
 /**
  * POST /api/v1/grupos
  * Creates and opens a new academic group with its configured number of partials.
- * Protected by requireAuth, roles JEFE_CARRERA/ADMINISTRADOR, and permission grupos.crear.
+ * Protected by requireAuth, roles JEFE_CARRERA/ADMINISTRADOR, permission grupos.crear,
+ * and career scope: a JEFE_CARRERA may only create groups for subjects of their own career.
  */
 groupRouter.post(
   '/grupos',
@@ -51,6 +72,9 @@ groupRouter.post(
         throw new AppClientError(msg, 400);
       }
 
+      const scope = resolveCarreraScope(req.user);
+      await assertCarreraMateriaInScope(scope, parsed.data.carreraMateriaId);
+
       const group = await createAcademicGroup(parsed.data);
       res.status(201).json(group);
     } catch (error) {
@@ -62,16 +86,21 @@ groupRouter.post(
 /**
  * GET /api/v1/grupos/:grupoId
  * Retrieves group details and partials configuration.
+ * Protected by requireAuth, roles JEFE_CARRERA/ADMINISTRADOR, permission grupos.leer and career scope.
+ * (Professors use GET /profesor/grupos, which is restricted to their own assignments.)
  */
 groupRouter.get(
   '/grupos/:grupoId',
   requireAuth,
+  requireRoles('JEFE_CARRERA', 'ADMINISTRADOR'),
+  requirePermissions('grupos.leer'),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const grupoId = Array.isArray(req.params.grupoId) ? req.params.grupoId[0] : req.params.grupoId;
-      if (!grupoId) {
-        throw new AppClientError('ID de grupo requerido', 400);
-      }
+      const grupoId = parseGrupoId(req);
+
+      const scope = resolveCarreraScope(req.user);
+      await assertGrupoInScope(scope, grupoId);
+
       const group = await getAcademicGroupById(grupoId);
       res.status(200).json(group);
     } catch (error) {
@@ -83,7 +112,7 @@ groupRouter.get(
 /**
  * PATCH /api/v1/grupos/:grupoId
  * Updates group parameters (cupo or numeroParciales).
- * Protected by requireAuth, roles JEFE_CARRERA/ADMINISTRADOR, and permission grupos.actualizar.
+ * Protected by requireAuth, roles JEFE_CARRERA/ADMINISTRADOR, permission grupos.actualizar and career scope.
  */
 groupRouter.patch(
   '/grupos/:grupoId',
@@ -92,15 +121,16 @@ groupRouter.patch(
   requirePermissions('grupos.actualizar'),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const grupoId = Array.isArray(req.params.grupoId) ? req.params.grupoId[0] : req.params.grupoId;
-      if (!grupoId) {
-        throw new AppClientError('ID de grupo requerido', 400);
-      }
+      const grupoId = parseGrupoId(req);
+
       const parsed = updateGroupSchema.safeParse(req.body);
       if (!parsed.success) {
         const msg = parsed.error.issues?.[0]?.message || 'Datos de actualización inválidos';
         throw new AppClientError(msg, 400);
       }
+
+      const scope = resolveCarreraScope(req.user);
+      await assertGrupoInScope(scope, grupoId);
 
       const updated = await updateAcademicGroup({
         grupoId,
