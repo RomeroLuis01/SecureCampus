@@ -123,9 +123,32 @@ export async function seedJefeDev(options?: {
       [cmRes.rows[0].carrera_materia_id, periodoActivoId]
     );
 
+    // 5. Horarios y aulas del periodo activo (el trigger asigna periodo_academico_id).
+    //    Sin llave única natural: NOT EXISTS mantiene la semilla idempotente.
+    const sesiones: Array<[string, number, string, string, string]> = [
+      ['G-601A', 1, '07:00', '09:00', 'Lab Redes 3'],
+      ['G-601A', 3, '07:00', '09:00', 'Lab Redes 3'],
+      ['G-603A', 2, '09:00', '11:00', 'Aula 204'],
+      ['G-603A', 4, '09:00', '11:00', 'Aula 204'],
+      ['G-501A', 1, '07:00', '09:00', 'Aula 110'],
+    ];
+    for (const [clave, dia, inicio, fin, aula] of sesiones) {
+      await client.query(
+        `INSERT INTO academico.sesiones_grupo (grupo_id, dia_semana, hora_inicio, hora_fin, aula)
+         SELECT g.grupo_id, $2, $3::time, $4::time, $5
+           FROM academico.grupos g
+          WHERE g.clave_grupo = $1 AND g.periodo_academico_id = $6
+            AND NOT EXISTS (
+              SELECT 1 FROM academico.sesiones_grupo s
+               WHERE s.grupo_id = g.grupo_id AND s.dia_semana = $2 AND s.hora_inicio = $3::time
+            )`,
+        [clave, dia, inicio, fin, aula, periodoActivoId]
+      );
+    }
+
     await client.query('COMMIT');
     inTransaction = false;
-    console.log(`ÉXITO: carrera IGE, jefe ${JEFE_IGE_CORREO} y grupo G-501A sembrados.`);
+    console.log(`ÉXITO: carrera IGE, jefe ${JEFE_IGE_CORREO}, grupo G-501A y horarios sembrados.`);
 
     return { success: true, carreraCodigo: 'IGE', jefeCorreo: JEFE_IGE_CORREO, grupoClave: 'G-501A' };
   } catch (error) {
