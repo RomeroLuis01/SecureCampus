@@ -5,6 +5,8 @@ import type {
   JefeSolicitudEstado,
   JefeSolicitudDestino,
   JefeGrupo,
+  JefeInscripcionEstado,
+  JefeAlumnoEstado,
 } from '../../services/academicClient'
 import type { BadgeVariant } from '../../components/Badge'
 
@@ -156,4 +158,37 @@ export function cargaPorProfesor(grupos: JefeGrupo[]): Map<string, CargaProfesor
     mapa.set(g.profesor.profesorId, c)
   }
   return mapa
+}
+
+// --- Alumnos e inscripciones (Fase 5) -------------------------------------------
+
+export function inscripcionEstadoBadge(estado: JefeInscripcionEstado): BadgeVariant {
+  switch (estado) {
+    case 'INSCRITO':
+      return 'success'
+    case 'COMPLETADA':
+      return 'info'
+    case 'CANCELADA':
+    default:
+      return 'inactive'
+  }
+}
+
+export function alumnoEstadoBadge(estado: JefeAlumnoEstado): BadgeVariant {
+  switch (estado) {
+    case 'ACTIVO':
+      return 'success'
+    case 'EGRESADO':
+      return 'info'
+    case 'BAJA':
+      return 'danger'
+    case 'INACTIVO':
+    default:
+      return 'inactive'
+  }
+}
+
+/** Solo una inscripción INSCRITO se puede retirar (el servidor lo vuelve a validar). */
+export function puedeRetirarse(estado: JefeInscripcionEstado): boolean {
+  return estado === 'INSCRITO'
 }

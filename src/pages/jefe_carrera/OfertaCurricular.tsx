@@ -16,6 +16,8 @@ import {
   agregarJefeSesion,
   editarJefeSesion,
   crearJefeMateria,
+  getJefeInscripcionesGrupo,
+  type JefeInscripcionesGrupo,
   type JefeGrupo,
   type JefeGrupoEstado,
   type JefeCatalogos,
@@ -32,6 +34,7 @@ import {
   DIA_OPCIONES,
   nombreDia,
   formatFechaHora,
+  inscripcionEstadoBadge,
 } from './jefeViewHelpers'
 
 /**
@@ -101,6 +104,7 @@ export const CurricularOfferView: React.FC = () => {
   const [confirmar, setConfirmar] = useState<string | null>(null)
   const [sesionForm, setSesionForm] = useState(emptySesion)
   const [editandoSesion, setEditandoSesion] = useState<string | null>(null)
+  const [inscritos, setInscritos] = useState<JefeInscripcionesGrupo | null>(null)
 
   const notify = (msg: string) => {
     setToast(msg)
@@ -161,11 +165,15 @@ export const CurricularOfferView: React.FC = () => {
     setEditandoSesion(null)
     setSesionForm(emptySesion)
     setProfesorSel('')
+    setInscritos(null)
     try {
       aplicarDetalle(await getJefeGrupoDetalle(grupoId))
     } catch (err) {
       setDetalleError(toUiError(err, 'Error de conexión al consultar el grupo.'))
+      return
     }
+    // Lista de inscritos (solo consulta; inscribir/retirar se hace en "Alumnos e inscripciones").
+    getJefeInscripcionesGrupo(grupoId).then(setInscritos).catch(() => setInscritos(null))
   }
 
   /** Ejecuta una acción del panel, muestra el error real o refresca panel + listado. */
@@ -676,6 +684,31 @@ export const CurricularOfferView: React.FC = () => {
               <p className="text-[11px] text-secondary-slate">
                 El servidor rechaza choques con otra sesión del grupo, con el aula de otro grupo y con el horario del profesor titular.
               </p>
+            </section>
+
+            {/* Inscritos (solo consulta) */}
+            <section className="space-y-2" data-testid="jefe-grupo-inscritos">
+              <h3 className="text-[11px] uppercase font-bold text-secondary-slate">
+                Inscritos {inscritos ? `(${inscritos.ocupados} / ${inscritos.cupoMaximo ?? '∞'})` : ''}
+              </h3>
+              {!inscritos ? (
+                <p className="text-secondary-slate">Cargando inscritos…</p>
+              ) : inscritos.inscripciones.length === 0 ? (
+                <p className="text-secondary-slate">Sin alumnos inscritos.</p>
+              ) : (
+                <ul className="space-y-1">
+                  {inscritos.inscripciones.map((i) => (
+                    <li key={i.inscripcionId} className="flex items-center justify-between gap-2 p-2 rounded border border-border">
+                      <span>
+                        <span className="font-semibold text-secondary">{i.nombreCompleto}</span>{' '}
+                        <span className="font-mono text-secondary-slate">{i.matricula}</span>
+                      </span>
+                      <Badge variant={inscripcionEstadoBadge(i.estado)} className="text-[10px]">{i.estado}</Badge>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="text-[11px] text-secondary-slate">Para inscribir o retirar alumnos use “Alumnos e inscripciones”.</p>
             </section>
           </div>
         )}

@@ -854,3 +854,94 @@ export function editarJefeSesion(grupoId: string, sesionId: string, sesion: Jefe
 export function crearJefeMateria(input: JefeCrearMateriaInput): Promise<JefeMateriaCreada> {
   return jefeMutate('POST', '/jefe/materias', input, 'Error al dar de alta la materia');
 }
+
+// --- Jefe de Carrera · Alumnos e inscripciones (Fase 5) -----------------------
+// La carrera la decide el servidor por la sesión. Inscribir solo envía { alumnoId }; retirar no
+// lleva cuerpo y en el servidor es un UPDATE a CANCELADA (queda historial).
+
+export type JefeInscripcionEstado = 'INSCRITO' | 'COMPLETADA' | 'CANCELADA';
+export type JefeAlumnoEstado = 'ACTIVO' | 'INACTIVO' | 'EGRESADO' | 'BAJA';
+
+export interface JefeAlumnoItem {
+  alumnoId: string;
+  matricula: string;
+  nombreCompleto: string;
+  correo: string;
+  estado: JefeAlumnoEstado;
+  carreraCodigo: string;
+  inscripcionesVigentes: number;
+}
+
+export interface JefeHistorialInscripcion {
+  estadoAnterior: JefeInscripcionEstado | null;
+  estadoNuevo: JefeInscripcionEstado;
+  cambiadoEn: string;
+  cambiadoPor: string | null;
+  motivo: string | null;
+}
+
+export interface JefeInscripcionAlumno {
+  inscripcionId: string;
+  estado: JefeInscripcionEstado;
+  inscritoEn: string;
+  completadoEn: string | null;
+  canceladoEn: string | null;
+  grupo: { grupoId: string; claveGrupo: string; estado: JefeGrupoEstado };
+  materia: { codigo: string; nombre: string; creditos: number };
+  periodo: { periodoAcademicoId: string; codigo: string; estado: JefePeriodoEstado };
+  historial: JefeHistorialInscripcion[];
+}
+
+export interface JefeAlumnoDetalle extends JefeAlumnoItem {
+  carreraNombre: string;
+  fechaIngreso: string | null;
+  inscripciones: JefeInscripcionAlumno[];
+}
+
+export interface JefeInscritoGrupo {
+  inscripcionId: string;
+  alumnoId: string;
+  matricula: string;
+  nombreCompleto: string;
+  estado: JefeInscripcionEstado;
+  inscritoEn: string;
+  canceladoEn: string | null;
+}
+
+export interface JefeInscripcionesGrupo {
+  grupoId: string;
+  claveGrupo: string;
+  estado: JefeGrupoEstado;
+  cupoMaximo: number | null;
+  ocupados: number;
+  inscripciones: JefeInscritoGrupo[];
+}
+
+export function getJefeAlumnos(filtros: { q?: string; estado?: JefeAlumnoEstado } = {}): Promise<JefeAlumnoItem[]> {
+  const params = new URLSearchParams();
+  if (filtros.q && filtros.q.trim()) params.set('q', filtros.q.trim());
+  if (filtros.estado) params.set('estado', filtros.estado);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return jefeGet<JefeAlumnoItem[]>(`/alumnos${qs}`, 'Error al consultar los alumnos de la carrera');
+}
+
+export function getJefeAlumno(alumnoId: string): Promise<JefeAlumnoDetalle> {
+  return jefeGet<JefeAlumnoDetalle>(`/alumnos/${seg(alumnoId)}`, 'Error al consultar el alumno');
+}
+
+export function getJefeInscripcionesGrupo(grupoId: string): Promise<JefeInscripcionesGrupo> {
+  return jefeGet<JefeInscripcionesGrupo>(`/grupos/${seg(grupoId)}/inscripciones`, 'Error al consultar los inscritos del grupo');
+}
+
+export function inscribirJefeAlumno(grupoId: string, alumnoId: string): Promise<JefeInscripcionesGrupo> {
+  return jefeMutate('POST', `/jefe/grupos/${seg(grupoId)}/inscripciones`, { alumnoId }, 'Error al inscribir al alumno');
+}
+
+export function retirarJefeInscripcion(grupoId: string, inscripcionId: string): Promise<JefeInscripcionesGrupo> {
+  return jefeMutate(
+    'DELETE',
+    `/jefe/grupos/${seg(grupoId)}/inscripciones/${seg(inscripcionId)}`,
+    undefined,
+    'Error al retirar al alumno'
+  );
+}

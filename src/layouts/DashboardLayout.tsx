@@ -134,6 +134,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ role = 'estudi
           icon: <Calendar className="w-4 h-4" />,
         },
         {
+          label: 'Alumnos e Inscripciones',
+          to: '/jefe_carrera/alumnos',
+          icon: <GraduationCap className="w-4 h-4" />,
+        },
+        {
           label: 'Solicitudes Académicas',
           to: '/jefe_carrera/solicitudes',
           icon: <FileText className="w-4 h-4" />,

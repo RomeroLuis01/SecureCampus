@@ -276,10 +276,31 @@ export async function seedJefeDev(options?: {
       [sofAlumno.rows[0].alumno_id, periodoActivoId]
     );
 
+    // 10. Alumno INACTIVO de ISC (Fase 5): el servidor debe rechazar su inscripción (409). Sin cuenta.
+    const andPersona = await client.query<{ persona_id: string }>(
+      `INSERT INTO nucleo.personas (nombres, apellido_paterno, correo)
+       VALUES ('Andrés', 'Luna', 'a.luna@securecampus.edu')
+       ON CONFLICT (lower(correo)) DO UPDATE SET nombres = EXCLUDED.nombres
+       RETURNING persona_id`
+    );
+    const andAlumno = await client.query<{ alumno_id: string }>(
+      `INSERT INTO academico.alumnos (persona_id, matricula, estado)
+       VALUES ($1, '202201015', 'INACTIVO')
+       ON CONFLICT (persona_id) DO UPDATE SET matricula = EXCLUDED.matricula, estado = EXCLUDED.estado
+       RETURNING alumno_id`,
+      [andPersona.rows[0].persona_id]
+    );
+    await client.query(
+      `INSERT INTO academico.alumnos_carreras (alumno_id, carrera_id, fecha_inicio, fecha_fin)
+       SELECT $1, c.carrera_id, '2022-08-01', NULL FROM nucleo.carreras c WHERE c.codigo = 'ISC'
+       ON CONFLICT DO NOTHING`,
+      [andAlumno.rows[0].alumno_id]
+    );
+
     await client.query('COMMIT');
     inTransaction = false;
     console.log(
-      `ÉXITO: carrera IGE, jefe ${JEFE_IGE_CORREO}, alumno ${ALUMNO_IGE_CORREO}, grupo G-501A, horarios, solicitudes y planta docente sembrados.`
+      `ÉXITO: carrera IGE, jefe ${JEFE_IGE_CORREO}, alumno ${ALUMNO_IGE_CORREO}, grupo G-501A, horarios, solicitudes, planta docente y alumnos de prueba sembrados.`
     );
 
     return { success: true, carreraCodigo: 'IGE', jefeCorreo: JEFE_IGE_CORREO, grupoClave: 'G-501A' };
