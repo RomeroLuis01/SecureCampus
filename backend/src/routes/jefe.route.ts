@@ -10,6 +10,9 @@ import {
   getJefeGrupos,
   getJefeProfesores,
   getJefeCatalogos,
+  listJefeSolicitudes,
+  getJefeSolicitud,
+  resolverJefeSolicitud,
 } from '../academic/jefe.service.js';
 import { AppClientError } from '../middleware/errorHandler.js';
 
@@ -163,6 +166,139 @@ jefeRouter.get(
     try {
       const carreraIds = resolveJefeCarreraIds(req.user);
       res.status(200).json(await getJefeCatalogos(carreraIds));
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Fase 3 — Solicitudes académicas (permiso solicitudes.resolver)
+// ---------------------------------------------------------------------------
+// El catálogo no define un permiso de lectura de solicitudes ajenas; leerlas es parte de
+// resolverlas, por eso listar/ver/resolver exigen `solicitudes.resolver`.
+
+const SOLICITUD_ESTADOS = ['PENDIENTE', 'EN_REVISION', 'APROBADA', 'RECHAZADA', 'CANCELADA'] as const;
+
+const solicitudesQuerySchema = z.object({
+  estado: z.enum(SOLICITUD_ESTADOS).optional(),
+  tipo: z
+    .string()
+    .regex(/^[A-Z_]{2,50}$/)
+    .optional(),
+});
+
+const solicitudIdSchema = z.string().uuid();
+
+/**
+ * Cuerpo del PATCH. `.strict()` evita asignación masiva: el cliente NO puede mandar
+ * resueltaPorUsuarioId, resueltaEn, solicitanteUsuarioId, carreraId, etc.
+ * CANCELADA y PENDIENTE no son destinos válidos para el jefe.
+ */
+const resolverSolicitudSchema = z
+  .object({
+    estado: z.enum(['EN_REVISION', 'APROBADA', 'RECHAZADA'], { error: 'Estado destino no permitido' }),
+    notas: z.string().trim().max(1000, 'La nota no puede exceder 1000 caracteres').optional(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.estado === 'RECHAZADA' && (!data.notas || data.notas.length < 10)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['notas'],
+        message: 'Para rechazar una solicitud indique el motivo (mínimo 10 caracteres)',
+      });
+    }
+  });
+
+function parseSolicitudId(raw: unknown): string {
+  const parsed = solicitudIdSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new AppClientError('ID de solicitud inválido', 400);
+  }
+  return parsed.data;
+}
+
+/** GET /api/v1/jefe/solicitudes?estado=&tipo= — solicitudes de alumnos de su carrera. */
+jefeRouter.get(
+  '/jefe/solicitudes',
+  requireAuth,
+  requireRoles('JEFE_CARRERA'),
+  requirePermissions('solicitudes.resolver'),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { estado, tipo } = req.query ?? {};
+      // Un parámetro repetido (?estado=A&estado=B) llega como arreglo: se rechaza.
+      if ((estado !== undefined && typeof estado !== 'string') || (tipo !== undefined && typeof tipo !== 'string')) {
+        throw new AppClientError('Filtros de solicitudes inválidos', 400);
+      }
+      const parsed = solicitudesQuerySchema.safeParse({
+        estado: estado || undefined,
+        tipo: tipo || undefined,
+      });
+      if (!parsed.success) {
+        throw new AppClientError('Filtros de solicitudes inválidos', 400);
+      }
+
+      const carreraIds = resolveJefeCarreraIds(req.user);
+      res.status(200).json(await listJefeSolicitudes(carreraIds, parsed.data));
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/** GET /api/v1/jefe/solicitudes/:solicitudId — detalle + historial (403 si es de otra carrera). */
+jefeRouter.get(
+  '/jefe/solicitudes/:solicitudId',
+  requireAuth,
+  requireRoles('JEFE_CARRERA'),
+  requirePermissions('solicitudes.resolver'),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const solicitudId = parseSolicitudId(req.params.solicitudId);
+      const carreraIds = resolveJefeCarreraIds(req.user);
+      res.status(200).json(await getJefeSolicitud(carreraIds, solicitudId));
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * PATCH /api/v1/jefe/solicitudes/:solicitudId — { estado, notas? }.
+ * Quién resuelve se toma de la sesión, nunca del cuerpo.
+ */
+jefeRouter.patch(
+  '/jefe/solicitudes/:solicitudId',
+  requireAuth,
+  requireRoles('JEFE_CARRERA'),
+  requirePermissions('solicitudes.resolver'),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const solicitudId = parseSolicitudId(req.params.solicitudId);
+
+      const parsed = resolverSolicitudSchema.safeParse(req.body);
+      if (!parsed.success) {
+        const issue = parsed.error.issues?.[0];
+        const msg =
+          issue?.code === 'unrecognized_keys'
+            ? 'Solo se permite enviar estado y notas'
+            : issue?.message || 'Datos de resolución inválidos';
+        throw new AppClientError(msg, 400);
+      }
+
+      const carreraIds = resolveJefeCarreraIds(req.user);
+      const { usuarioId } = requireSessionIdentity(req);
+      res.status(200).json(
+        await resolverJefeSolicitud({
+          usuarioId,
+          carreraIds,
+          solicitudId,
+          estado: parsed.data.estado,
+          notas: parsed.data.notas ? parsed.data.notas : null,
+        })
+      );
     } catch (error) {
       next(error);
     }
