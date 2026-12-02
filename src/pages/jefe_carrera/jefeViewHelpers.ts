@@ -2,6 +2,8 @@ import type {
   JefeGrupoEstado,
   JefeGrupoHorario,
   JefeResumen,
+  JefeSolicitudEstado,
+  JefeSolicitudDestino,
 } from '../../services/academicClient'
 import type { BadgeVariant } from '../../components/Badge'
 
@@ -50,4 +52,50 @@ export function getInitials(nombre: string | null | undefined, fallback = 'JC'):
   if (parts.length === 0) return fallback
   if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase()
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+}
+
+// --- Solicitudes (Fase 3) ---------------------------------------------------
+
+export function solicitudEstadoBadge(estado: JefeSolicitudEstado): BadgeVariant {
+  switch (estado) {
+    case 'PENDIENTE':
+      return 'warning'
+    case 'EN_REVISION':
+      return 'info'
+    case 'APROBADA':
+      return 'success'
+    case 'RECHAZADA':
+      return 'danger'
+    case 'CANCELADA':
+    default:
+      return 'inactive'
+  }
+}
+
+export const SOLICITUD_ESTADO_LABEL: Record<JefeSolicitudEstado, string> = {
+  PENDIENTE: 'Pendiente',
+  EN_REVISION: 'En revisión',
+  APROBADA: 'Aprobada',
+  RECHAZADA: 'Rechazada',
+  CANCELADA: 'Cancelada',
+}
+
+/**
+ * Acciones que la UI ofrece según el estado actual. Es solo usabilidad: el servidor
+ * vuelve a validar la transición (409) aunque alguien llame a la API directamente.
+ */
+export function accionesSolicitud(estado: JefeSolicitudEstado): JefeSolicitudDestino[] {
+  if (estado === 'PENDIENTE') return ['EN_REVISION', 'APROBADA', 'RECHAZADA']
+  if (estado === 'EN_REVISION') return ['APROBADA', 'RECHAZADA']
+  return []
+}
+
+/** Mínimo de caracteres del motivo de rechazo (igual que la validación del servidor). */
+export const MOTIVO_RECHAZO_MIN = 10
+
+export function formatFechaHora(iso: string | null): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '—'
+  return d.toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })
 }

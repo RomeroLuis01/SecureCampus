@@ -54,6 +54,8 @@ export interface StudentDocumentRequestItem {
   solicitadaEn: string;
   resueltaEn: string | null;
   observaciones: string | null;
+  /** Nota de quien resolvió (Jefe de Carrera); null mientras la solicitud está abierta. */
+  notasResolucion?: string | null;
   descargable: boolean;
 }
 
@@ -632,5 +634,78 @@ export async function updateJefeTelefono(telefono: string): Promise<JefePerfil> 
     response,
     'Error al actualizar el teléfono de contacto',
     'Acceso denegado: no tiene autorización para actualizar este perfil'
+  );
+}
+
+// --- Jefe de Carrera · Solicitudes académicas (Fase 3) ---------------------
+
+export type JefeSolicitudEstado = 'PENDIENTE' | 'EN_REVISION' | 'APROBADA' | 'RECHAZADA' | 'CANCELADA';
+export type JefeSolicitudDestino = 'EN_REVISION' | 'APROBADA' | 'RECHAZADA';
+
+export interface JefeSolicitudItem {
+  solicitudId: string;
+  folio: string;
+  tipoCodigo: string;
+  tipoNombre: string;
+  estado: JefeSolicitudEstado;
+  solicitadaEn: string;
+  resueltaEn: string | null;
+  observaciones: string | null;
+  notasResolucion: string | null;
+  alumno: { nombreCompleto: string; matricula: string | null; carreraCodigo: string };
+}
+
+export interface JefeSolicitudHistorial {
+  estadoAnterior: JefeSolicitudEstado | null;
+  estadoNuevo: JefeSolicitudEstado;
+  cambiadoEn: string;
+  cambiadoPor: string | null;
+  notas: string | null;
+}
+
+export interface JefeSolicitudDetalle extends JefeSolicitudItem {
+  alumno: JefeSolicitudItem['alumno'] & { correo: string; carreraNombre: string };
+  resueltaPor: string | null;
+  historial: JefeSolicitudHistorial[];
+}
+
+export function getJefeSolicitudes(filtros: { estado?: JefeSolicitudEstado; tipo?: string } = {}): Promise<JefeSolicitudItem[]> {
+  const params = new URLSearchParams();
+  if (filtros.estado) params.set('estado', filtros.estado);
+  if (filtros.tipo) params.set('tipo', filtros.tipo);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return jefeGet<JefeSolicitudItem[]>(`/solicitudes${qs}`, 'Error al consultar las solicitudes de la carrera');
+}
+
+export function getJefeSolicitud(solicitudId: string): Promise<JefeSolicitudDetalle> {
+  return jefeGet<JefeSolicitudDetalle>(
+    `/solicitudes/${encodeURIComponent(solicitudId)}`,
+    'Error al consultar el detalle de la solicitud'
+  );
+}
+
+/**
+ * Cambia el estado de una solicitud. Solo se envían `estado` y `notas`: quién resuelve
+ * lo determina el servidor a partir de la sesión (cookie HttpOnly + CSRF por Origin).
+ */
+export async function resolverJefeSolicitud(
+  solicitudId: string,
+  estado: JefeSolicitudDestino,
+  notas?: string
+): Promise<JefeSolicitudDetalle> {
+  const body: { estado: JefeSolicitudDestino; notas?: string } = { estado };
+  if (notas && notas.trim()) body.notas = notas.trim();
+
+  const response = await fetch(`${API_BASE}/jefe/solicitudes/${encodeURIComponent(solicitudId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(body),
+  });
+
+  return parseAcademicResponse<JefeSolicitudDetalle>(
+    response,
+    'Error al actualizar la solicitud',
+    'Acceso denegado: no tiene autorización para resolver esta solicitud'
   );
 }

@@ -482,3 +482,291 @@ export async function getJefeCatalogos(carreraIds: readonly string[]): Promise<J
     periodos: periodosRes.rows.map(mapPeriodo),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Fase 3 — Solicitudes académicas de los alumnos de la carrera del jefe
+// ---------------------------------------------------------------------------
+//
+// Ámbito: una solicitud pertenece a la carrera del jefe si el SOLICITANTE es un alumno con
+// inscripción vigente (alumnos_carreras.fecha_fin IS NULL) en una de sus carreras.
+// Ruta: solicitante_usuario_id → seguridad.usuarios.persona_id → academico.alumnos → alumnos_carreras.
+
+export type SolicitudEstado = 'PENDIENTE' | 'EN_REVISION' | 'APROBADA' | 'RECHAZADA' | 'CANCELADA';
+export type SolicitudEstadoDestino = 'EN_REVISION' | 'APROBADA' | 'RECHAZADA';
+
+export const SOLICITUD_ESTADOS_FINALES: readonly SolicitudEstado[] = ['APROBADA', 'RECHAZADA', 'CANCELADA'];
+
+export interface JefeSolicitudItem {
+  solicitudId: string;
+  folio: string;
+  tipoCodigo: string;
+  tipoNombre: string;
+  estado: SolicitudEstado;
+  solicitadaEn: string;
+  resueltaEn: string | null;
+  /** Comentario del alumno al crearla. */
+  observaciones: string | null;
+  /** Nota de quien la resolvió (o la pasó a revisión). */
+  notasResolucion: string | null;
+  alumno: { nombreCompleto: string; matricula: string | null; carreraCodigo: string };
+}
+
+export interface JefeSolicitudHistorial {
+  estadoAnterior: SolicitudEstado | null;
+  estadoNuevo: SolicitudEstado;
+  cambiadoEn: string;
+  cambiadoPor: string | null;
+  notas: string | null;
+}
+
+export interface JefeSolicitudDetalle extends JefeSolicitudItem {
+  alumno: JefeSolicitudItem['alumno'] & { correo: string; carreraNombre: string };
+  resueltaPor: string | null;
+  historial: JefeSolicitudHistorial[];
+}
+
+/**
+ * Subconsulta de ámbito: carrera vigente del alumno solicitante que además sea del jefe.
+ * Si el alumno no es de sus carreras, sc.carrera_codigo queda NULL.
+ */
+const SCOPE_LATERAL = `
+  LEFT JOIN LATERAL (
+    SELECT c.codigo AS carrera_codigo, c.nombre AS carrera_nombre
+      FROM academico.alumnos_carreras ac
+      JOIN nucleo.carreras c ON c.carrera_id = ac.carrera_id
+     WHERE ac.alumno_id = a.alumno_id
+       AND ac.fecha_fin IS NULL
+       AND ac.carrera_id = ANY($1::uuid[])
+     ORDER BY c.codigo
+     LIMIT 1
+  ) sc ON true`;
+
+function folioDe(solicitudId: string): string {
+  return `SOL-${solicitudId.slice(0, 8).toUpperCase()}`;
+}
+
+type SolicitudRow = {
+  solicitud_id: string;
+  tipo_codigo: string;
+  tipo_nombre: string;
+  estado: SolicitudEstado;
+  solicitada_en: string;
+  resuelta_en: string | null;
+  observaciones: string | null;
+  notas_resolucion: string | null;
+  alumno_nombre: string;
+  matricula: string | null;
+  carrera_codigo: string | null;
+};
+
+function mapSolicitud(r: SolicitudRow): JefeSolicitudItem {
+  return {
+    solicitudId: r.solicitud_id,
+    folio: folioDe(r.solicitud_id),
+    tipoCodigo: r.tipo_codigo,
+    tipoNombre: r.tipo_nombre,
+    estado: r.estado,
+    solicitadaEn: r.solicitada_en,
+    resueltaEn: r.resuelta_en,
+    observaciones: r.observaciones,
+    notasResolucion: r.notas_resolucion,
+    alumno: { nombreCompleto: r.alumno_nombre, matricula: r.matricula, carreraCodigo: r.carrera_codigo ?? '' },
+  };
+}
+
+/**
+ * Lista las solicitudes de alumnos de las carreras del jefe (abiertas primero).
+ * Los filtros llegan ya validados por la ruta (estado del catálogo, código de tipo).
+ */
+export async function listJefeSolicitudes(
+  carreraIds: readonly string[],
+  filtros: { estado?: SolicitudEstado; tipo?: string } = {}
+): Promise<JefeSolicitudItem[]> {
+  assertCarreraIds(carreraIds);
+
+  const res = await query<SolicitudRow>(
+    `SELECT s.solicitud_id, ts.codigo AS tipo_codigo, ts.nombre AS tipo_nombre, s.estado,
+            s.solicitada_en, s.resuelta_en, s.observaciones, s.notas_resolucion,
+            p.nombre_completo AS alumno_nombre, a.matricula, sc.carrera_codigo
+       FROM solicitudes.solicitudes s
+       JOIN solicitudes.tipos_solicitud ts ON ts.tipo_solicitud_id = s.tipo_solicitud_id
+       JOIN seguridad.usuarios u ON u.usuario_id = s.solicitante_usuario_id
+       JOIN nucleo.personas p ON p.persona_id = u.persona_id
+       JOIN academico.alumnos a ON a.persona_id = u.persona_id
+       ${SCOPE_LATERAL}
+      WHERE sc.carrera_codigo IS NOT NULL
+        AND ($2::text IS NULL OR s.estado = $2)
+        AND ($3::text IS NULL OR ts.codigo = $3)
+      ORDER BY CASE WHEN s.estado IN ('PENDIENTE', 'EN_REVISION') THEN 0 ELSE 1 END,
+               s.solicitada_en DESC
+      LIMIT 200`,
+    [carreraIds, filtros.estado ?? null, filtros.tipo ?? null]
+  );
+
+  return res.rows.map(mapSolicitud);
+}
+
+/**
+ * Detalle + historial de una solicitud.
+ * 404 si no existe; 403 si existe pero el alumno no es de sus carreras (IDOR/BOLA).
+ * En el 403 no se devuelve ningún dato de la solicitud.
+ */
+export async function getJefeSolicitud(
+  carreraIds: readonly string[],
+  solicitudId: string
+): Promise<JefeSolicitudDetalle> {
+  assertCarreraIds(carreraIds);
+
+  const res = await query<
+    SolicitudRow & { alumno_correo: string; carrera_nombre: string | null; resuelta_por_nombre: string | null }
+  >(
+    `SELECT s.solicitud_id, ts.codigo AS tipo_codigo, ts.nombre AS tipo_nombre, s.estado,
+            s.solicitada_en, s.resuelta_en, s.observaciones, s.notas_resolucion,
+            p.nombre_completo AS alumno_nombre, p.correo AS alumno_correo, a.matricula,
+            sc.carrera_codigo, sc.carrera_nombre, rp.nombre_completo AS resuelta_por_nombre
+       FROM solicitudes.solicitudes s
+       JOIN solicitudes.tipos_solicitud ts ON ts.tipo_solicitud_id = s.tipo_solicitud_id
+       JOIN seguridad.usuarios u ON u.usuario_id = s.solicitante_usuario_id
+       JOIN nucleo.personas p ON p.persona_id = u.persona_id
+       LEFT JOIN academico.alumnos a ON a.persona_id = u.persona_id
+       ${SCOPE_LATERAL}
+       LEFT JOIN seguridad.usuarios ru ON ru.usuario_id = s.resuelta_por_usuario_id
+       LEFT JOIN nucleo.personas rp ON rp.persona_id = ru.persona_id
+      WHERE s.solicitud_id = $2`,
+    [carreraIds, solicitudId]
+  );
+
+  const row = res.rows[0];
+  if (!row) {
+    throw new AppClientError('La solicitud no existe', 404);
+  }
+  if (!row.carrera_codigo) {
+    throw new AppClientError('La solicitud no pertenece a un alumno de su carrera', 403);
+  }
+
+  const hist = await query<{
+    estado_anterior: SolicitudEstado | null;
+    estado_nuevo: SolicitudEstado;
+    cambiado_en: string;
+    cambiado_por: string | null;
+    notas: string | null;
+  }>(
+    `SELECT h.estado_anterior, h.estado_nuevo, h.cambiado_en, p.nombre_completo AS cambiado_por, h.notas
+       FROM solicitudes.historial_estado_solicitud h
+       LEFT JOIN seguridad.usuarios u ON u.usuario_id = h.cambiado_por_usuario_id
+       LEFT JOIN nucleo.personas p ON p.persona_id = u.persona_id
+      WHERE h.solicitud_id = $1
+      ORDER BY h.cambiado_en ASC, h.historial_solicitud_id ASC`,
+    [solicitudId]
+  );
+
+  const base = mapSolicitud(row);
+  return {
+    ...base,
+    alumno: { ...base.alumno, correo: row.alumno_correo, carreraNombre: row.carrera_nombre ?? '' },
+    resueltaPor: row.resuelta_por_nombre,
+    historial: hist.rows.map((h) => ({
+      estadoAnterior: h.estado_anterior,
+      estadoNuevo: h.estado_nuevo,
+      cambiadoEn: h.cambiado_en,
+      cambiadoPor: h.cambiado_por,
+      notas: h.notas,
+    })),
+  };
+}
+
+/** Códigos de PostgreSQL de violación de integridad (CHECK / trigger de solicitud inmutable). */
+const PG_INTEGRITY_CODES = new Set(['23000', '23514']);
+
+/**
+ * Cambia el estado de una solicitud: PENDIENTE → EN_REVISION, o PENDIENTE/EN_REVISION →
+ * APROBADA/RECHAZADA. Los estados finales no se tocan (409).
+ *
+ * - Todo ocurre en withUserTransaction(usuarioId): el historial (trigger) registra al jefe real.
+ * - SELECT ... FOR UPDATE bloquea la fila: dos jefes resolviendo a la vez no se pisan.
+ * - El ámbito se revalida DENTRO de la transacción (no se confía en una consulta previa).
+ * - La BD es la última barrera: ck_solicitudes_sin_autoresolucion y trg_solicitudes_resuelta_inmutable.
+ */
+export async function resolverJefeSolicitud(params: {
+  usuarioId: string;
+  carreraIds: readonly string[];
+  solicitudId: string;
+  estado: SolicitudEstadoDestino;
+  notas: string | null;
+}): Promise<JefeSolicitudDetalle> {
+  const { usuarioId, carreraIds, solicitudId, estado, notas } = params;
+  assertCarreraIds(carreraIds);
+
+  if (estado === 'RECHAZADA' && !notas) {
+    throw new AppClientError('Para rechazar una solicitud debe indicar el motivo', 400);
+  }
+
+  try {
+    await withUserTransaction(usuarioId, async (client) => {
+      const cur = await client.query<{
+        estado: SolicitudEstado;
+        solicitante_usuario_id: string;
+        en_ambito: boolean;
+      }>(
+        `SELECT s.estado, s.solicitante_usuario_id,
+                EXISTS (
+                  SELECT 1
+                    FROM seguridad.usuarios u
+                    JOIN academico.alumnos a ON a.persona_id = u.persona_id
+                    JOIN academico.alumnos_carreras ac ON ac.alumno_id = a.alumno_id AND ac.fecha_fin IS NULL
+                   WHERE u.usuario_id = s.solicitante_usuario_id
+                     AND ac.carrera_id = ANY($1::uuid[])
+                ) AS en_ambito
+           FROM solicitudes.solicitudes s
+          WHERE s.solicitud_id = $2
+          FOR UPDATE OF s`,
+        [carreraIds, solicitudId]
+      );
+
+      const actual = cur.rows[0];
+      if (!actual) {
+        throw new AppClientError('La solicitud no existe', 404);
+      }
+      if (!actual.en_ambito) {
+        throw new AppClientError('La solicitud no pertenece a un alumno de su carrera', 403);
+      }
+      if (actual.solicitante_usuario_id === usuarioId) {
+        throw new AppClientError('No puede resolver una solicitud propia', 403);
+      }
+      if (SOLICITUD_ESTADOS_FINALES.includes(actual.estado)) {
+        throw new AppClientError(`La solicitud ya está ${actual.estado} y no puede modificarse`, 409);
+      }
+      if (estado === 'EN_REVISION' && actual.estado === 'EN_REVISION') {
+        throw new AppClientError('La solicitud ya está en revisión', 409);
+      }
+
+      if (estado === 'EN_REVISION') {
+        await client.query(
+          `UPDATE solicitudes.solicitudes
+              SET estado = 'EN_REVISION', notas_resolucion = $2
+            WHERE solicitud_id = $1`,
+          [solicitudId, notas]
+        );
+      } else {
+        await client.query(
+          `UPDATE solicitudes.solicitudes
+              SET estado = $2,
+                  resuelta_en = now(),
+                  resuelta_por_usuario_id = $3,
+                  notas_resolucion = $4
+            WHERE solicitud_id = $1`,
+          [solicitudId, estado, usuarioId, notas]
+        );
+      }
+    });
+  } catch (error) {
+    const code = (error as { code?: unknown })?.code;
+    if (typeof code === 'string' && PG_INTEGRITY_CODES.has(code)) {
+      // Mensaje genérico: no se filtran nombres de constraints ni detalles internos.
+      throw new AppClientError('La base de datos rechazó el cambio de estado de la solicitud', 409);
+    }
+    throw error;
+  }
+
+  return getJefeSolicitud(carreraIds, solicitudId);
+}

@@ -136,6 +136,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ role = 'estudi
           badge: 48,
         },
         {
+          label: 'Solicitudes Académicas',
+          to: '/jefe_carrera/solicitudes',
+          icon: <FileText className="w-4 h-4" />,
+        },
+        {
           label: 'Perfil de Jefatura',
           to: '/jefe_carrera/perfil',
           icon: <User className="w-4 h-4" />,

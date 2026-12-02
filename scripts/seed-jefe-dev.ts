@@ -22,6 +22,7 @@ import {
 } from './seed-dev-users.js';
 
 export const JEFE_IGE_CORREO = 'l.herrera@securecampus.edu';
+export const ALUMNO_IGE_CORREO = 'd.ramirez@securecampus.edu';
 
 export interface SeedJefeDevResult {
   success: boolean;
@@ -146,9 +147,80 @@ export async function seedJefeDev(options?: {
       );
     }
 
+    // 6. Alumno de IGE (para probar que el jefe de ISC no ve ni resuelve sus solicitudes)
+    const passAlu = await hashPassword('EstudianteGestion2026!');
+    const aluPersona = await client.query<{ persona_id: string }>(
+      `INSERT INTO nucleo.personas (nombres, apellido_paterno, correo)
+       VALUES ('Diego', 'Ramírez', $1)
+       ON CONFLICT (lower(correo)) DO UPDATE SET nombres = EXCLUDED.nombres
+       RETURNING persona_id`,
+      [ALUMNO_IGE_CORREO]
+    );
+    const aluPersonaId = aluPersona.rows[0].persona_id;
+    const aluRes = await client.query<{ alumno_id: string }>(
+      `INSERT INTO academico.alumnos (persona_id, matricula, estado)
+       VALUES ($1, '202405077', 'ACTIVO')
+       ON CONFLICT (persona_id) DO UPDATE SET matricula = EXCLUDED.matricula
+       RETURNING alumno_id`,
+      [aluPersonaId]
+    );
+    const aluUsuario = await client.query<{ usuario_id: string }>(
+      `INSERT INTO seguridad.usuarios (persona_id, sujeto_identidad, estado)
+       VALUES ($1, NULL, 'ACTIVO')
+       ON CONFLICT (persona_id) DO UPDATE SET estado = 'ACTIVO'
+       RETURNING usuario_id`,
+      [aluPersonaId]
+    );
+    await client.query(
+      `INSERT INTO seguridad.credenciales (usuario_id, password_hash, estado)
+       VALUES ($1, $2, 'ACTIVO')
+       ON CONFLICT (usuario_id) DO UPDATE SET password_hash = EXCLUDED.password_hash`,
+      [aluUsuario.rows[0].usuario_id, passAlu]
+    );
+    await client.query(
+      `INSERT INTO seguridad.usuarios_roles (usuario_id, rol_id, carrera_id, asignado_por_usuario_id)
+       SELECT $1, rol_id, NULL, NULL FROM seguridad.roles WHERE codigo = 'ALUMNO'
+       ON CONFLICT DO NOTHING`,
+      [aluUsuario.rows[0].usuario_id]
+    );
+    await client.query(
+      `INSERT INTO academico.alumnos_carreras (alumno_id, carrera_id, fecha_inicio, fecha_fin)
+       VALUES ($1, $2, '2024-08-01', NULL)
+       ON CONFLICT DO NOTHING`,
+      [aluRes.rows[0].alumno_id, carreraId]
+    );
+
+    // 7. Solicitudes abiertas de ejemplo. Solo se crean si el alumno no tiene ya una
+    //    abierta (PENDIENTE/EN_REVISION) del mismo tipo, para mantener la idempotencia.
+    const solicitudes: Array<[string, string, string]> = [
+      ['v.morales@securecampus.edu', 'CONSTANCIA', 'Constancia de estudios para trámite de beca.'],
+      ['v.morales@securecampus.edu', 'SOBRECUPO', 'Solicito un lugar adicional en el grupo G-601A.'],
+      ['v.morales@securecampus.edu', 'CARDEX', 'Cardex actualizado para movilidad académica.'],
+      [ALUMNO_IGE_CORREO, 'BAJA_TEMPORAL', 'Baja temporal por motivos laborales.'],
+    ];
+    for (const [correo, tipo, obs] of solicitudes) {
+      await client.query(
+        `INSERT INTO solicitudes.solicitudes (solicitante_usuario_id, tipo_solicitud_id, estado, observaciones)
+         SELECT u.usuario_id, ts.tipo_solicitud_id, 'PENDIENTE', $3
+           FROM seguridad.usuarios u
+           JOIN nucleo.personas p ON p.persona_id = u.persona_id
+           JOIN solicitudes.tipos_solicitud ts ON ts.codigo = $2
+          WHERE lower(p.correo) = lower($1)
+            AND NOT EXISTS (
+              SELECT 1 FROM solicitudes.solicitudes s
+               WHERE s.solicitante_usuario_id = u.usuario_id
+                 AND s.tipo_solicitud_id = ts.tipo_solicitud_id
+                 AND s.estado IN ('PENDIENTE', 'EN_REVISION')
+            )`,
+        [correo, tipo, obs]
+      );
+    }
+
     await client.query('COMMIT');
     inTransaction = false;
-    console.log(`ÉXITO: carrera IGE, jefe ${JEFE_IGE_CORREO}, grupo G-501A y horarios sembrados.`);
+    console.log(
+      `ÉXITO: carrera IGE, jefe ${JEFE_IGE_CORREO}, alumno ${ALUMNO_IGE_CORREO}, grupo G-501A, horarios y solicitudes sembrados.`
+    );
 
     return { success: true, carreraCodigo: 'IGE', jefeCorreo: JEFE_IGE_CORREO, grupoClave: 'G-501A' };
   } catch (error) {

@@ -361,6 +361,8 @@ BEGIN
         UPDATE academico.calificaciones c
         SET valor_calificacion = NULL,
             estado = 'PENDIENTE',
+            capturada_por_usuario_id = NULL,
+            capturada_en = NULL,
             actualizado_en = CURRENT_TIMESTAMP
         FROM academico.inscripciones i
         WHERE i.inscripcion_id = c.inscripcion_id
@@ -1813,12 +1815,21 @@ CREATE TABLE solicitudes.solicitudes (
     resuelta_en timestamp with time zone,
     resuelta_por_usuario_id uuid,
     notas_resolucion text,
+    observaciones text,
     CONSTRAINT ck_solicitudes_datos_resolucion CHECK (((((estado)::text = ANY ((ARRAY['APROBADA'::character varying, 'RECHAZADA'::character varying, 'CANCELADA'::character varying])::text[])) AND (resuelta_en IS NOT NULL)) OR (((estado)::text = ANY ((ARRAY['PENDIENTE'::character varying, 'EN_REVISION'::character varying])::text[])) AND (resuelta_en IS NULL) AND (resuelta_por_usuario_id IS NULL)))),
     CONSTRAINT ck_solicitudes_estado CHECK (((estado)::text = ANY ((ARRAY['PENDIENTE'::character varying, 'EN_REVISION'::character varying, 'APROBADA'::character varying, 'RECHAZADA'::character varying, 'CANCELADA'::character varying])::text[]))),
+    CONSTRAINT ck_solicitudes_observaciones_longitud CHECK (((observaciones IS NULL) OR (char_length(observaciones) <= 1000))),
     CONSTRAINT ck_solicitudes_resolutor_obligatorio CHECK ((((estado)::text <> ALL ((ARRAY['APROBADA'::character varying, 'RECHAZADA'::character varying])::text[])) OR (resuelta_por_usuario_id IS NOT NULL))),
     CONSTRAINT ck_solicitudes_sin_autoresolucion CHECK (((resuelta_por_usuario_id IS NULL) OR (resuelta_por_usuario_id <> solicitante_usuario_id))),
     CONSTRAINT ck_solicitudes_tiempo_resolucion CHECK (((resuelta_en IS NULL) OR (resuelta_en >= solicitada_en)))
 );
+
+
+--
+-- Name: COLUMN solicitudes.observaciones; Type: COMMENT; Schema: solicitudes; Owner: -
+--
+
+COMMENT ON COLUMN solicitudes.solicitudes.observaciones IS 'Comentario del alumno al crear la solicitud. notas_resolucion es exclusiva de quien resuelve.';
 
 
 --
@@ -3407,4 +3418,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261007000000'),
     ('20261011000000'),
     ('20261012000000'),
-    ('20261012120000');
+    ('20261012120000'),
+    ('20261202120000');

@@ -9,7 +9,10 @@ export interface StudentDocumentRequestItem {
   estado: 'PENDIENTE' | 'EN_REVISION' | 'APROBADA' | 'RECHAZADA' | 'CANCELADA';
   solicitadaEn: string;
   resueltaEn: string | null;
+  /** Comentario del alumno al crear la solicitud (columna `observaciones`). */
   observaciones: string | null;
+  /** Motivo/nota de quien resolvió (Jefe de Carrera). Null mientras está abierta. */
+  notasResolucion: string | null;
   descargable: boolean;
 }
 
@@ -136,7 +139,7 @@ export async function createDocumentRequest(params: {
          solicitante_usuario_id,
          tipo_solicitud_id,
          estado,
-         notas_resolucion
+         observaciones
        )
        VALUES ($1, $2, 'PENDIENTE', $3)
        RETURNING solicitud_id, solicitada_en, estado`,
@@ -156,6 +159,7 @@ export async function createDocumentRequest(params: {
       solicitadaEn: newRow.solicitada_en,
       resueltaEn: null,
       observaciones: observaciones?.trim() || null,
+      notasResolucion: null,
       descargable: false,
     };
   });
@@ -174,6 +178,7 @@ export async function getStudentRequests(usuarioId: string): Promise<StudentDocu
       s.estado,
       s.solicitada_en,
       s.resuelta_en,
+      s.observaciones,
       s.notas_resolucion
     FROM solicitudes.solicitudes s
     JOIN solicitudes.tipos_solicitud ts ON ts.tipo_solicitud_id = s.tipo_solicitud_id
@@ -188,6 +193,7 @@ export async function getStudentRequests(usuarioId: string): Promise<StudentDocu
     estado: 'PENDIENTE' | 'EN_REVISION' | 'APROBADA' | 'RECHAZADA' | 'CANCELADA';
     solicitada_en: string;
     resuelta_en: string | null;
+    observaciones: string | null;
     notas_resolucion: string | null;
   }>(sql, [usuarioId]);
 
@@ -199,7 +205,8 @@ export async function getStudentRequests(usuarioId: string): Promise<StudentDocu
     estado: r.estado,
     solicitadaEn: r.solicitada_en,
     resueltaEn: r.resuelta_en,
-    observaciones: r.notas_resolucion,
+    observaciones: r.observaciones,
+    notasResolucion: r.notas_resolucion,
     descargable: r.estado === 'APROBADA',
   }));
 }
