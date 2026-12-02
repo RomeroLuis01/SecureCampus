@@ -7,6 +7,7 @@ import { gradeRouter } from './grade.route.js';
 import { requestRouter } from './request.route.js';
 import { teacherRouter } from './teacher.route.js';
 import { jefeRouter } from './jefe.route.js';
+import { jefeGestionRouter } from './jefe.gestion.route.js';
 
 export const apiRouter = Router();
 
@@ -18,3 +19,4 @@ apiRouter.use(gradeRouter);
 apiRouter.use(requestRouter);
 apiRouter.use(teacherRouter);
 apiRouter.use(jefeRouter);
+apiRouter.use(jefeGestionRouter);

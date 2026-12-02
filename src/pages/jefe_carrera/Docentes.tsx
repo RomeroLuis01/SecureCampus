@@ -1,534 +1,262 @@
-import React, { useState } from 'react'
-import {
-  CheckCircle,
-  FileCheck,
-  Search,
-  Plus,
-  Download,
-  Briefcase,
-  AlertTriangle,
-  Clock,
-  Filter,
-} from 'lucide-react'
-import { Card, Button, Badge, Modal, Input, Select, Table } from '../../components'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertCircle, Briefcase, Eye, Info, RefreshCw, Search, Users } from 'lucide-react'
+import { Card, Button, Badge, Modal, Select, Table } from '../../components'
 import type { Column } from '../../components'
-import { mockStaffTeachers } from '../../services/mockData'
-import type { StaffTeacher } from '../../services/mockData'
+import { useAuth } from '../../context/AuthContext'
+import {
+  AuthApiError,
+  getJefeProfesores,
+  getJefeGrupos,
+  type JefeProfesor,
+  type JefeGrupo,
+  type JefePeriodo,
+} from '../../services'
+import { cargaPorProfesor, formatHorarios, formatAulas, grupoEstadoBadge, type CargaProfesor } from './jefeViewHelpers'
+
+/**
+ * Planta docente de la carrera del Jefe (Fase 4) — solo consulta.
+ *
+ * Muestra los profesores adscritos a su carrera (el servidor filtra por la sesión) y su carga del
+ * periodo calculada a partir de los grupos donde son titulares. El alta/baja de profesores es del
+ * módulo de Administración (usuarios), por eso aquí no hay formularios de alta: la asignación a
+ * grupos se hace desde "Oferta curricular", donde el servidor valida choques de horario.
+ */
+
+type LoadError = { message: string; statusCode?: number } | null
+
+function toLoadError(err: unknown, fallback: string): NonNullable<LoadError> {
+  if (err instanceof AuthApiError) return { message: err.message, statusCode: err.status }
+  return { message: err instanceof Error ? err.message : fallback }
+}
+
+type FiltroEstado = '' | 'ACTIVO' | 'INACTIVO'
+
+const FILTROS: Array<{ value: FiltroEstado; label: string }> = [
+  { value: '', label: 'Todos' },
+  { value: 'ACTIVO', label: 'Activos' },
+  { value: 'INACTIVO', label: 'Inactivos' },
+]
+
+const SIN_CARGA: CargaProfesor = { grupos: [], horas: 0 }
 
 export const TeacherStaffView: React.FC = () => {
-  const [teachers, setTeachers] = useState<StaffTeacher[]>(mockStaffTeachers)
-  const [filterStatus, setFilterStatus] = useState<'ALL' | 'VIGENTE' | 'SABATICO'>('ALL')
-  const [searchQuery, setSearchQuery] = useState('')
-  const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const { user, status } = useAuth()
 
-  // Modal Alta
-  const [isModalOpen, setIsModalOpen] = useState(false)
-  const [formData, setFormData] = useState({
-    nombreCompleto: '',
-    numeroNomina: '',
-    rfc: '',
-    curp: '',
-    cedulaDgp: '',
-    gradoAcademico: '',
-    tipoPlaza: 'TIEMPO_COMPLETO' as 'TIEMPO_COMPLETO' | 'ASIGNATURA',
-    horasSemanales: 20,
-    cubiculo: '',
-    correoInstitucional: '',
-  })
+  const [profesores, setProfesores] = useState<JefeProfesor[]>([])
+  const [carga, setCarga] = useState<Map<string, CargaProfesor>>(new Map())
+  const [periodo, setPeriodo] = useState<JefePeriodo | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState<LoadError>(null)
+  const [filtro, setFiltro] = useState<FiltroEstado>('')
+  const [busqueda, setBusqueda] = useState('')
+  const [seleccionado, setSeleccionado] = useState<JefeProfesor | null>(null)
+  const seq = useRef(0)
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg)
-    setTimeout(() => setToastMessage(null), 4000)
-  }
-
-  const handleRegisterTeacher = (e: React.FormEvent) => {
-    e.preventDefault()
-    const newDoc: StaffTeacher = {
-      id: `doc-${Date.now()}`,
-      numeroNomina: formData.numeroNomina || `DOC-${Math.floor(1000 + Math.random() * 9000)}`,
-      nombreCompleto: formData.nombreCompleto,
-      rfc: formData.rfc || 'MERA720914HY2',
-      curp: formData.curp || 'MERA720914HDFRN09',
-      cedulaDgp: formData.cedulaDgp || '4892104-DGP',
-      gradoAcademico: formData.gradoAcademico || 'Doctorado en Ciencias Computacionales',
-      tipoPlaza: formData.tipoPlaza,
-      horasSemanales: Number(formData.horasSemanales),
-      materiasAsignadas: ['Asignatura por Programar'],
-      estado: 'VIGENTE',
-      cubiculo: formData.cubiculo || 'Edificio B Nivel 2',
-      correoInstitucional:
-        formData.correoInstitucional ||
-        `${formData.nombreCompleto.toLowerCase().replace(/\s+/g, '.')}@securecampus.edu`,
+  const load = useCallback(async () => {
+    const n = ++seq.current
+    setIsLoading(true)
+    setLoadError(null)
+    try {
+      const [profs, grupos] = await Promise.all([getJefeProfesores(), getJefeGrupos()])
+      if (n !== seq.current) return
+      setProfesores(profs)
+      setPeriodo(grupos.periodo)
+      setCarga(cargaPorProfesor(grupos.grupos))
+    } catch (err) {
+      if (n === seq.current) setLoadError(toLoadError(err, 'Error de conexión al consultar la planta docente.'))
+    } finally {
+      if (n === seq.current) setIsLoading(false)
     }
+  }, [])
 
-    setTeachers([newDoc, ...teachers])
-    setIsModalOpen(false)
-    setFormData({
-      nombreCompleto: '',
-      numeroNomina: '',
-      rfc: '',
-      curp: '',
-      cedulaDgp: '',
-      gradoAcademico: '',
-      tipoPlaza: 'TIEMPO_COMPLETO',
-      horasSemanales: 20,
-      cubiculo: '',
-      correoInstitucional: '',
-    })
-    showToast('Docente registrado exitosamente y validado con cédula DGP en la base de datos central.')
-  }
+  useEffect(() => {
+    if (status === 'authenticated' && user) load()
+  }, [status, user, load])
 
-  const handleToggleStatus = (id: string) => {
-    setTeachers(
-      teachers.map((t) => {
-        if (t.id === id) {
-          const nextState = t.estado === 'VIGENTE' ? 'SABATICO' : 'VIGENTE'
-          showToast(`Estado de adscripción de ${t.nombreCompleto} actualizado a: ${nextState}`)
-          return { ...t, estado: nextState }
-        }
-        return t
-      }),
-    )
-  }
+  const termino = busqueda.trim().toLowerCase()
+  const filtrados = profesores.filter(
+    (p) =>
+      (!filtro || p.estado === filtro) &&
+      (!termino ||
+        p.nombreCompleto.toLowerCase().includes(termino) ||
+        p.numeroEmpleado.toLowerCase().includes(termino) ||
+        p.correo.toLowerCase().includes(termino))
+  )
 
-  const filteredTeachers = teachers.filter((t) => {
-    const matchesStatus =
-      filterStatus === 'ALL' || t.estado === filterStatus
-    const matchesSearch =
-      t.nombreCompleto.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.numeroNomina.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.cedulaDgp.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.rfc.toLowerCase().includes(searchQuery.toLowerCase())
-    return matchesStatus && matchesSearch
-  })
+  const activos = profesores.filter((p) => p.estado === 'ACTIVO').length
+  const activosSinGrupo = profesores.filter((p) => p.estado === 'ACTIVO' && !carga.has(p.profesorId)).length
 
-  const vigentesCount = teachers.filter((t) => t.estado === 'VIGENTE').length
-  const sabaticosCount = teachers.filter((t) => t.estado === 'SABATICO').length
-
-  const docenteColumns: Column<StaffTeacher>[] = [
+  const columns: Column<JefeProfesor>[] = [
     {
-      key: 'nomina',
-      title: 'Nómina',
-      render: (doc) => <span className="font-mono font-bold text-xs text-primary">{doc.numeroNomina}</span>,
-    },
-    {
-      key: 'catedratico',
-      title: 'Catedrático & Grado',
-      render: (doc) => (
-        <div className="space-y-0.5">
-          <strong className="text-xs text-secondary block">{doc.nombreCompleto}</strong>
-          <span className="text-[11px] text-secondary-slate block truncate max-w-xs">{doc.gradoAcademico}</span>
-          <span className="text-[10px] text-primary block truncate font-mono">{doc.correoInstitucional}</span>
-        </div>
-      ),
-    },
-    {
-      key: 'ids',
-      title: 'Identificadores (RFC / Cédula)',
-      render: (doc) => (
-        <div className="space-y-0.5 font-mono text-[11px]">
-          <span className="text-secondary block">RFC: {doc.rfc}</span>
-          <span className="text-secondary-slate block">DGP: {doc.cedulaDgp}</span>
-        </div>
-      ),
-    },
-    {
-      key: 'plaza',
-      title: 'Plaza & Carga',
-      render: (doc) => (
+      key: 'nombre',
+      title: 'Profesor',
+      render: (p) => (
         <div className="text-xs">
-          <Badge variant={doc.tipoPlaza === 'TIEMPO_COMPLETO' ? 'info' : 'inactive'} className="text-[10px]">
-            {doc.tipoPlaza === 'TIEMPO_COMPLETO' ? 'Tiempo Completo' : 'Asignatura'}
-          </Badge>
-          <span className="block font-mono text-secondary font-bold mt-1">{doc.horasSemanales} hrs/sem</span>
+          <span className="font-semibold text-secondary block">{p.nombreCompleto}</span>
+          <span className="text-[10px] text-secondary-slate">{p.correo}</span>
         </div>
       ),
     },
     {
-      key: 'cubiculo',
-      title: 'Cubículo',
-      render: (doc) => <span className="text-xs text-secondary-slate">{doc.cubiculo}</span>,
+      key: 'empleado',
+      title: 'No. empleado',
+      render: (p) => <span className="font-mono text-xs text-secondary">{p.numeroEmpleado}</span>,
     },
     {
-      key: 'materias',
-      title: 'Asignaturas Impartidas',
-      render: (doc) => (
-        <div className="text-xs space-y-1 max-w-xs">
-          {doc.materiasAsignadas.length > 0 ? (
-            doc.materiasAsignadas.map((m, i) => (
-              <span key={i} className="inline-block bg-surface-canvas border border-border-subtle px-1.5 py-0.5 rounded text-[10px] font-medium text-secondary mr-1 mb-0.5">
-                {m}
-              </span>
-            ))
-          ) : (
-            <span className="text-[10px] text-amber-700 italic">Sin carga frente a grupo (Sabático)</span>
-          )}
-        </div>
-      ),
+      key: 'grupos',
+      title: 'Grupos (periodo)',
+      isNumeric: true,
+      render: (p) => <span className="font-mono text-xs">{(carga.get(p.profesorId) ?? SIN_CARGA).grupos.length}</span>,
+    },
+    {
+      key: 'horas',
+      title: 'Horas / semana',
+      isNumeric: true,
+      render: (p) => <span className="font-mono text-xs">{(carga.get(p.profesorId) ?? SIN_CARGA).horas}</span>,
     },
     {
       key: 'estado',
       title: 'Estado',
-      render: (doc) => (
-        <Badge variant={doc.estado === 'VIGENTE' ? 'success' : 'warning'} className="text-[10px]">
-          {doc.estado}
+      render: (p) => (
+        <Badge variant={p.estado === 'ACTIVO' ? 'success' : 'inactive'} className="text-[10px]">
+          {p.estado}
         </Badge>
       ),
     },
     {
       key: 'acciones',
-      title: 'Acciones',
-      render: (doc) => (
-        <div className="flex items-center gap-1.5 whitespace-nowrap">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => handleToggleStatus(doc.id)}
-            title="Alternar estado Vigente/Sabático"
-          >
-            {doc.estado === 'VIGENTE' ? 'Poner Sabático' : 'Reactivar'}
-          </Button>
-        </div>
+      title: '',
+      align: 'right',
+      render: (p) => (
+        <Button
+          variant="ghost"
+          size="sm"
+          leftIcon={<Eye className="w-3.5 h-3.5" />}
+          onClick={() => setSeleccionado(p)}
+          aria-label={`Ver carga de ${p.nombreCompleto}`}
+        >
+          Ver carga
+        </Button>
       ),
     },
   ]
 
+  const cargaSel = seleccionado ? carga.get(seleccionado.profesorId) ?? SIN_CARGA : SIN_CARGA
+
   return (
-    <div className="space-y-6">
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-lg flex items-center gap-2 shadow-sm animate-fade-in text-sm">
-          <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
-          <span>{toastMessage}</span>
+    <div className="space-y-6 font-sans" data-testid="jefe-docentes">
+      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-secondary flex items-center gap-2">
+            <Users className="w-5 h-5 text-primary" />
+            Planta docente
+          </h1>
+          <p className="text-xs text-secondary-slate mt-1">
+            {profesores.length} profesores adscritos · {activos} activos ·{' '}
+            <span className={activosSinGrupo ? 'text-academic-warning-text font-semibold' : ''}>
+              {activosSinGrupo} activos sin grupo
+            </span>
+            {periodo ? ` · carga del periodo ${periodo.codigo}` : ''}
+          </p>
         </div>
-      )}
-
-      {/* Breadcrumb & Header Institucional */}
-      <div className="flex flex-col gap-2">
-        <nav className="flex items-center gap-2 text-xs text-secondary-slate">
-          <span>Portal Jefatura</span>
-          <span>/</span>
-          <span>Personal Académico</span>
-          <span>/</span>
-          <span className="text-primary font-semibold">Gestión de Planta Docente</span>
-        </nav>
-
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-surface-lowest p-6 rounded-lg border border-border shadow-sm">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-2xl font-bold text-secondary tracking-tight">
-                Directorio y Asignación de Planta Docente
-              </h1>
-              <Badge variant="info" className="px-2.5 py-0.5 text-xs font-bold uppercase">
-                {teachers.length} DOCENTES ADSCRITOS
-              </Badge>
-              <span className="px-2 py-0.5 rounded text-xs font-semibold bg-surface-canvas text-secondary-slate border border-border-subtle font-mono">
-                ING-SIS-09
-              </span>
-            </div>
-
-            {/* Selector de Estatus Operativo */}
-            <div className="flex items-center gap-1 bg-surface-canvas p-1 rounded-lg w-fit border border-border-subtle">
-              <button
-                type="button"
-                onClick={() => setFilterStatus('ALL')}
-                className={`px-3 py-1.5 rounded text-xs font-medium transition-all whitespace-nowrap leading-none ${
-                  filterStatus === 'ALL'
-                    ? 'bg-primary text-white shadow-sm'
-                    : 'text-secondary-slate hover:bg-surface-lowest'
-                }`}
-              >
-                Todos ({teachers.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterStatus('VIGENTE')}
-                className={`px-3 py-1.5 rounded text-xs font-medium transition-all flex items-center gap-1.5 whitespace-nowrap leading-none ${
-                  filterStatus === 'VIGENTE'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-secondary-slate hover:bg-surface-lowest'
-                }`}
-              >
-                <CheckCircle className="w-3.5 h-3.5 shrink-0" />
-                Vigentes ({vigentesCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterStatus('SABATICO')}
-                className={`px-3 py-1.5 rounded text-xs font-medium transition-all flex items-center gap-1.5 whitespace-nowrap leading-none ${
-                  filterStatus === 'SABATICO'
-                    ? 'bg-amber-600 text-white shadow-sm'
-                    : 'text-secondary-slate hover:bg-surface-lowest'
-                }`}
-              >
-                <Clock className="w-3.5 h-3.5 shrink-0" />
-                En Sabático ({sabaticosCount})
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <Button
-              variant="secondary"
-              size="md"
-              leftIcon={<Download className="w-4 h-4 shrink-0 text-secondary-slate" />}
-              onClick={() => alert('Exportando plantilla docente completa en formato oficial Excel/PDF...')}
-            >
-              Exportar Plantilla
-            </Button>
-            <Button
-              variant="primary"
-              size="md"
-              leftIcon={<Plus className="w-4 h-4 shrink-0" />}
-              onClick={() => setIsModalOpen(true)}
-            >
-              Registrar Nueva Alta Docente
-            </Button>
-          </div>
-        </div>
+        <Button variant="secondary" size="sm" leftIcon={<RefreshCw className="w-3.5 h-3.5" />} onClick={load} disabled={isLoading}>
+          Actualizar
+        </Button>
       </div>
 
-      {/* Bento Grid de Cobertura y Métricas */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* KPI 1: Horas Totales */}
-        <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">
-              Horas Semanales Asignadas
-            </span>
-            <div className="p-1.5 bg-blue-50 text-primary rounded">
-              <Clock className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="my-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-secondary font-mono">272</span>
-              <span className="text-xs text-secondary-slate">hrs / semana</span>
-            </div>
-            <div className="w-full bg-surface-canvas rounded-full h-1.5 overflow-hidden mt-2 border border-border-subtle">
-              <div className="bg-primary h-full rounded-full" style={{ width: '100%' }}></div>
-            </div>
-          </div>
-          <span className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
-            <CheckCircle className="w-3.5 h-3.5" />
-            100% cobertura del plan de estudios
-          </span>
-        </Card>
-
-        {/* KPI 2: Cédulas Auditadas */}
-        <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">
-              Cédulas DGP Auditadas
-            </span>
-            <div className="p-1.5 bg-emerald-50 text-emerald-700 rounded">
-              <FileCheck className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="my-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-emerald-700 font-mono">100%</span>
-              <span className="text-xs text-secondary-slate font-mono">({teachers.length}/{teachers.length})</span>
-            </div>
-            <div className="w-full bg-surface-canvas rounded-full h-1.5 overflow-hidden mt-2 border border-border-subtle">
-              <div className="bg-emerald-600 h-full rounded-full" style={{ width: '100%' }}></div>
-            </div>
-          </div>
-          <span className="text-[11px] text-emerald-700 font-semibold">
-            Auditado ante DGP y RH Central
-          </span>
-        </Card>
-
-        {/* KPI 3: Cátedras Asignadas */}
-        <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">
-              Cátedras Asignadas
-            </span>
-            <div className="p-1.5 bg-blue-50 text-primary rounded">
-              <Briefcase className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="my-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-secondary font-mono">38</span>
-              <span className="text-xs text-secondary-slate">secciones activas</span>
-            </div>
-            <div className="w-full bg-surface-canvas rounded-full h-1.5 overflow-hidden mt-2 border border-border-subtle">
-              <div className="bg-secondary h-full rounded-full" style={{ width: '92%' }}></div>
-            </div>
-          </div>
-          <span className="text-[11px] text-secondary-slate">
-            Promedio 1.8 materias / catedrático
-          </span>
-        </Card>
-
-        {/* KPI 4: Profesores en Sabático */}
-        <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">
-              Estancias y Sabáticos
-            </span>
-            <div className="p-1.5 bg-amber-50 text-amber-700 rounded">
-              <AlertTriangle className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="my-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-amber-700 font-mono">{sabaticosCount}</span>
-              <span className="text-xs text-secondary-slate">profesores</span>
-            </div>
-            <div className="w-full bg-surface-canvas rounded-full h-1.5 overflow-hidden mt-2 border border-border-subtle">
-              <div className="bg-amber-500 h-full rounded-full" style={{ width: '25%' }}></div>
-            </div>
-          </div>
-          <span className="text-[11px] text-secondary-slate">
-            Licencia aprobada por H. Consejo
-          </span>
-        </Card>
+      <div className="p-3 rounded border border-border bg-gray-50 text-[11px] text-secondary-slate flex items-start gap-2">
+        <Info className="w-4 h-4 shrink-0 text-primary" />
+        <span>
+          El alta y baja de profesores la realiza Administración. Para asignar un profesor a un grupo use{' '}
+          <strong>Oferta curricular → Gestionar</strong>; ahí se validan los choques de horario.
+        </span>
       </div>
 
-      {/* Tabla Principal de Personal Docente */}
       <Card className="border border-border shadow-sm">
-        <div className="p-4 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Filter className="w-4 h-4 text-primary" />
-            <h2 className="text-sm font-bold text-secondary">
-              Padrón Docente Institucional ({filteredTeachers.length} registros)
-            </h2>
+        <div className="p-4 border-b border-border flex flex-col md:flex-row md:items-end md:justify-between gap-3">
+          <div className="w-40">
+            <Select
+              label="Estado"
+              value={filtro}
+              onChange={(e) => setFiltro(e.target.value as FiltroEstado)}
+              options={FILTROS}
+            />
           </div>
-          <div className="relative flex items-center">
-            <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary-slate pointer-events-none shrink-0" />
+          <div className="relative w-full md:w-72">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary-slate" />
             <input
-              type="text"
-              placeholder="Filtrar por nombre, nómina, RFC o cédula..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-8 pr-3 py-1.5 text-xs bg-surface-canvas border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary w-72"
+              type="search"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              placeholder="Buscar nombre, empleado o correo"
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
+              aria-label="Buscar profesores"
             />
           </div>
         </div>
-
-        <Table
-          columns={docenteColumns}
-          data={filteredTeachers}
-          rowKey={(d) => d.id}
-        />
+        {loadError ? (
+          <div role="alert" className="p-4 m-4 rounded border border-red-200 bg-red-50 text-red-800 text-xs flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {loadError.message}
+              {loadError.statusCode ? <span className="font-mono">({loadError.statusCode})</span> : null}
+            </span>
+            <Button variant="secondary" size="sm" leftIcon={<RefreshCw className="w-3.5 h-3.5" />} onClick={load}>
+              Reintentar
+            </Button>
+          </div>
+        ) : (
+          <Table
+            columns={columns}
+            data={filtrados}
+            isLoading={isLoading}
+            rowKey={(p) => p.profesorId}
+            emptyMessage="No hay profesores adscritos a su carrera con ese criterio."
+          />
+        )}
       </Card>
 
-      {/* Modal: Registrar Alta Docente */}
       <Modal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        title="Registrar Nueva Alta de Docente en Nómina Académica"
+        isOpen={!!seleccionado}
+        onClose={() => setSeleccionado(null)}
+        title={seleccionado ? `Carga docente · ${seleccionado.nombreCompleto}` : 'Carga docente'}
+        size="lg"
       >
-        <form onSubmit={handleRegisterTeacher} className="space-y-4">
-          <p className="text-xs text-secondary-slate">
-            Captura los datos del catedrático para vincularlo a la división académica. Se generará su folio de adscripción y credenciales OIDC de acceso.
-          </p>
-
-          <Input
-            label="Nombre Completo con Título Honorífico"
-            placeholder="Ej. Dra. Mónica Patricia Esquivel"
-            value={formData.nombreCompleto}
-            onChange={(e) => setFormData({ ...formData, nombreCompleto: e.target.value })}
-            required
-          />
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Número de Nómina"
-              placeholder="DOC-9811"
-              value={formData.numeroNomina}
-              onChange={(e) => setFormData({ ...formData, numeroNomina: e.target.value })}
-              required
-            />
-            <Input
-              label="Cédula Profesional DGP"
-              placeholder="6519203-DGP"
-              value={formData.cedulaDgp}
-              onChange={(e) => setFormData({ ...formData, cedulaDgp: e.target.value })}
-              required
-            />
+        {seleccionado && (
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-wrap gap-4 items-center">
+              <span className="font-mono text-secondary">{seleccionado.numeroEmpleado}</span>
+              <span className="text-secondary-slate">{seleccionado.correo}</span>
+              <Badge variant={seleccionado.estado === 'ACTIVO' ? 'success' : 'inactive'} className="text-[10px]">
+                {seleccionado.estado}
+              </Badge>
+              <span className="flex items-center gap-1 text-secondary">
+                <Briefcase className="w-3.5 h-3.5" /> {cargaSel.grupos.length} grupos · {cargaSel.horas} h/semana
+              </span>
+            </div>
+            {cargaSel.grupos.length === 0 ? (
+              <p className="text-secondary-slate">
+                Sin grupos como titular en {periodo ? `el periodo ${periodo.codigo}` : 'el periodo actual'}.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {cargaSel.grupos.map((g: JefeGrupo) => (
+                  <li key={g.grupoId} className="p-2 rounded border border-border">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-secondary">
+                        <span className="font-mono text-primary">{g.claveGrupo}</span> · {g.materia.nombre}
+                      </span>
+                      <Badge variant={grupoEstadoBadge(g.estado)} className="text-[10px]">{g.estado}</Badge>
+                    </div>
+                    <span className="text-secondary-slate block mt-1">
+                      {formatHorarios(g.horarios)} · {formatAulas(g.horarios)} · {g.inscritos} inscritos
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="RFC con Homoclave"
-              placeholder="ESQM800115LP2"
-              value={formData.rfc}
-              onChange={(e) => setFormData({ ...formData, rfc: e.target.value })}
-              required
-            />
-            <Input
-              label="CURP Oficial"
-              placeholder="ESQM800115MDFSP01"
-              value={formData.curp}
-              onChange={(e) => setFormData({ ...formData, curp: e.target.value })}
-              required
-            />
-          </div>
-
-          <Input
-            label="Grado Académico Máximo e Institución"
-            placeholder="Doctorado en Ciberseguridad (Politécnico Nacional)"
-            value={formData.gradoAcademico}
-            onChange={(e) => setFormData({ ...formData, gradoAcademico: e.target.value })}
-            required
-          />
-
-          <div className="grid grid-cols-2 gap-3">
-            <Select
-              label="Tipo de Nombramiento / Plaza"
-              value={formData.tipoPlaza}
-              onChange={(e) =>
-                setFormData({
-                  ...formData,
-                  tipoPlaza: e.target.value as 'TIEMPO_COMPLETO' | 'ASIGNATURA',
-                })
-              }
-              options={[
-                { label: 'Tiempo Completo (20 - 40 hrs)', value: 'TIEMPO_COMPLETO' },
-                { label: 'Por Asignatura (8 - 16 hrs)', value: 'ASIGNATURA' },
-              ]}
-            />
-            <Input
-              label="Horas Semanales Asignadas"
-              type="number"
-              value={formData.horasSemanales.toString()}
-              onChange={(e) =>
-                setFormData({ ...formData, horasSemanales: Number(e.target.value) })
-              }
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Cubículo / Ubicación en Campus"
-              placeholder="Edificio B, Cubículo 204"
-              value={formData.cubiculo}
-              onChange={(e) => setFormData({ ...formData, cubiculo: e.target.value })}
-              required
-            />
-            <Input
-              label="Correo Institucional Preferente"
-              type="email"
-              placeholder="m.esquivel@securecampus.edu"
-              value={formData.correoInstitucional}
-              onChange={(e) => setFormData({ ...formData, correoInstitucional: e.target.value })}
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-border-subtle">
-            <Button variant="ghost" type="button" onClick={() => setIsModalOpen(false)}>
-              Cancelar
-            </Button>
-            <Button variant="primary" type="submit">
-              Completar Registro Oficial
-            </Button>
-          </div>
-        </form>
+        )}
       </Modal>
     </div>
   )
