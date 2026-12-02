@@ -1,272 +1,284 @@
-import React, { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Users,
   Calendar,
   Award,
-  PlusCircle,
   Search,
   BookOpen,
-  CheckCircle,
   FileCheck,
-  Check,
-  X,
-  Eye,
+  AlertCircle,
+  RefreshCw,
+  UserX,
 } from 'lucide-react'
-import { Card, Button, Badge, Modal, Input, Select, Table } from '../../components'
+import { Card, Button, Badge, Table } from '../../components'
 import type { Column } from '../../components'
+import { useAuth } from '../../context/AuthContext'
 import {
-  mockJefeCareerProfile,
-  mockStaffTeachers,
-  mockCurricularGroups,
-  mockStudentDetailedRequests,
-} from '../../services/mockData'
-import type {
-  StaffTeacher,
-  CurricularGroup,
-  DetailedStudentRequest,
-} from '../../services/mockData'
+  AuthApiError,
+  getJefeResumen,
+  getJefeGrupos,
+  getJefeProfesores,
+  getJefeCatalogos,
+  type JefeResumen,
+  type JefeGrupo,
+  type JefeProfesor,
+  type JefePeriodo,
+} from '../../services'
+import {
+  grupoEstadoBadge,
+  formatHorarios,
+  formatAulas,
+  ocupacionPct,
+  resumenOcupacionPct,
+  getInitials,
+} from './jefeViewHelpers'
+
+type LoadError = { message: string; statusCode?: number } | null
+
+function toLoadError(err: unknown, fallback: string): LoadError {
+  if (err instanceof AuthApiError) return { message: err.message, statusCode: err.status }
+  return { message: err instanceof Error ? err.message : fallback }
+}
+
+const ErrorBox: React.FC<{ error: NonNullable<LoadError>; onRetry: () => void }> = ({ error, onRetry }) => (
+  <div className="p-4 m-4 rounded border border-red-200 bg-red-50 text-red-800 text-xs flex items-center justify-between gap-3">
+    <span className="flex items-center gap-2">
+      <AlertCircle className="w-4 h-4 shrink-0" />
+      {error.message}
+      {error.statusCode ? <span className="font-mono">({error.statusCode})</span> : null}
+    </span>
+    <Button variant="secondary" size="sm" leftIcon={<RefreshCw className="w-3.5 h-3.5" />} onClick={onRetry}>
+      Reintentar
+    </Button>
+  </div>
+)
 
 export const JefeDashboard: React.FC = () => {
-  const navigate = useNavigate()
-  const [activeTab, setActiveTab] = useState<'docentes' | 'grupos' | 'inscripciones'>('docentes')
-  const [searchDocente, setSearchDocente] = useState('')
+  const { user, status } = useAuth()
+  const [activeTab, setActiveTab] = useState<'grupos' | 'docentes'>('grupos')
+
+  const [resumen, setResumen] = useState<JefeResumen | null>(null)
+  const [resumenError, setResumenError] = useState<LoadError>(null)
+
+  const [profesores, setProfesores] = useState<JefeProfesor[]>([])
+  const [profesoresLoading, setProfesoresLoading] = useState(true)
+  const [profesoresError, setProfesoresError] = useState<LoadError>(null)
+
+  const [periodos, setPeriodos] = useState<JefePeriodo[]>([])
+  const [periodoId, setPeriodoId] = useState<string>('')
+  const [periodoGrupos, setPeriodoGrupos] = useState<JefePeriodo | null>(null)
+  const [grupos, setGrupos] = useState<JefeGrupo[]>([])
+  const [gruposLoading, setGruposLoading] = useState(true)
+  const [gruposError, setGruposError] = useState<LoadError>(null)
+  const gruposRequestRef = useRef(0)
+
   const [searchGrupo, setSearchGrupo] = useState('')
-  const [teachers, setTeachers] = useState<StaffTeacher[]>(mockStaffTeachers)
-  const [groups, setGroups] = useState<CurricularGroup[]>(mockCurricularGroups)
-  const [requests, setRequests] = useState<DetailedStudentRequest[]>(mockStudentDetailedRequests)
+  const [searchDocente, setSearchDocente] = useState('')
 
-  // Modales
-  const [isAddTeacherModalOpen, setIsAddTeacherModalOpen] = useState(false)
-  const [isAddGroupModalOpen, setIsAddGroupModalOpen] = useState(false)
-  const [toastMessage, setToastMessage] = useState<string | null>(null)
-
-  // Form states
-  const [newTeacherName, setNewTeacherName] = useState('')
-  const [newTeacherNomina, setNewTeacherNomina] = useState('')
-  const [newTeacherCedula, setNewTeacherCedula] = useState('')
-  const [newTeacherPlaza, setNewTeacherPlaza] = useState<'TIEMPO_COMPLETO' | 'ASIGNATURA'>('TIEMPO_COMPLETO')
-
-  const [newGroupMateria, setNewGroupMateria] = useState('')
-  const [newGroupClave, setNewGroupClave] = useState('')
-  const [newGroupCodigo, setNewGroupCodigo] = useState('')
-  const [newGroupAula, setNewGroupAula] = useState('')
-  const [newGroupDocente, setNewGroupDocente] = useState('')
-  const [newGroupParciales, setNewGroupParciales] = useState<number>(3)
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg)
-    setTimeout(() => setToastMessage(null), 4000)
-  }
-
-  const handleAddTeacher = (e: React.FormEvent) => {
-    e.preventDefault()
-    const newDoc: StaffTeacher = {
-      id: `doc-${Date.now()}`,
-      numeroNomina: newTeacherNomina || `DOC-${Math.floor(1000 + Math.random() * 9000)}`,
-      nombreCompleto: newTeacherName,
-      rfc: 'XAXX010101000',
-      curp: 'XAXX010101HDFR00',
-      cedulaDgp: newTeacherCedula || '9988771-DGP',
-      gradoAcademico: 'Maestría en Computación',
-      tipoPlaza: newTeacherPlaza,
-      horasSemanales: newTeacherPlaza === 'TIEMPO_COMPLETO' ? 20 : 12,
-      materiasAsignadas: ['Asignatura por designar'],
-      estado: 'VIGENTE',
-      cubiculo: 'Área Docente Asignación',
-      correoInstitucional: `${newTeacherName.toLowerCase().replace(/\s+/g, '.')}@securecampus.edu`,
+  const loadResumen = useCallback(async () => {
+    setResumenError(null)
+    try {
+      setResumen(await getJefeResumen())
+    } catch (err) {
+      setResumenError(toLoadError(err, 'Error de conexión al consultar el resumen de la carrera.'))
     }
-    setTeachers([newDoc, ...teachers])
-    setIsAddTeacherModalOpen(false)
-    setNewTeacherName('')
-    setNewTeacherNomina('')
-    setNewTeacherCedula('')
-    showToast('Docente adscrito formalmente al catálogo departamental conforme a RBAC.')
-  }
+  }, [])
 
-  const handleAddGroup = (e: React.FormEvent) => {
-    e.preventDefault()
-    const newGrp: CurricularGroup = {
-      id: `grp-${Date.now()}`,
-      claveMateria: newGroupClave || 'CS-702',
-      nombreMateria: newGroupMateria,
-      codigoGrupo: newGroupCodigo || '7CV2',
-      semestre: 7,
-      turno: 'MATUTINO',
-      docenteTitular: newGroupDocente || 'Dr. Antonio Méndez',
-      docenteNomina: 'DOC-8821',
-      aula: newGroupAula || 'Lab Redes 1',
-      edificio: 'Edificio Tecnologías',
-      tipoEspacio: 'LABORATORIO_ESPECIALIZADO',
-      horario: '07:00 - 09:00',
-      dias: 'Lun, Mié',
-      inscritos: 0,
-      capacidadMaxima: 30,
-      sobrecuposEmitidos: 0,
-      estado: 'ABIERTO',
-      numeroParciales: Number(newGroupParciales) || 3,
+  const loadProfesores = useCallback(async () => {
+    setProfesoresLoading(true)
+    setProfesoresError(null)
+    try {
+      setProfesores(await getJefeProfesores())
+    } catch (err) {
+      setProfesoresError(toLoadError(err, 'Error de conexión al consultar la planta docente.'))
+    } finally {
+      setProfesoresLoading(false)
     }
-    setGroups([newGrp, ...groups])
-    setIsAddGroupModalOpen(false)
-    setNewGroupMateria('')
-    setNewGroupClave('')
-    setNewGroupCodigo('')
-    setNewGroupAula('')
-    setNewGroupParciales(3)
-    showToast('Grupo aperturado exitosamente. Validación espacial sin colisiones de aula.')
-  }
+  }, [])
 
-  const handleApproveRequest = (id: string) => {
-    setRequests(
-      requests.map((r) =>
-        r.id === id ? { ...r, estado: 'APROBADA', fechaResolucion: 'Hoy' } : r,
-      ),
+  const loadGrupos = useCallback(async (selectedPeriodoId?: string) => {
+    // Evita que una respuesta tardía de un periodo anterior sobrescriba la del periodo elegido.
+    const requestId = ++gruposRequestRef.current
+    setGruposLoading(true)
+    setGruposError(null)
+    try {
+      const data = await getJefeGrupos(selectedPeriodoId || undefined)
+      if (requestId !== gruposRequestRef.current) return
+      setGrupos(data.grupos)
+      setPeriodoGrupos(data.periodo)
+      if (data.periodo && !selectedPeriodoId) setPeriodoId(data.periodo.periodoAcademicoId)
+    } catch (err) {
+      if (requestId !== gruposRequestRef.current) return
+      setGruposError(toLoadError(err, 'Error de conexión al consultar los grupos.'))
+    } finally {
+      if (requestId === gruposRequestRef.current) setGruposLoading(false)
+    }
+  }, [])
+
+  const loadPeriodos = useCallback(async () => {
+    try {
+      setPeriodos((await getJefeCatalogos()).periodos)
+    } catch {
+      // El selector de periodo es opcional: sin catálogo se muestra solo el periodo activo.
+      setPeriodos([])
+    }
+  }, [])
+
+  useEffect(() => {
+    if (status === 'authenticated' && user) {
+      loadResumen()
+      loadProfesores()
+      loadGrupos()
+      loadPeriodos()
+    }
+  }, [status, user, loadResumen, loadProfesores, loadGrupos, loadPeriodos])
+
+  if (status === 'loading') {
+    return (
+      <div className="space-y-6 animate-pulse" data-testid="jefe-dashboard-loading">
+        <div className="bg-surface-lowest border border-border rounded-lg p-6 h-32 flex items-center justify-center text-sm text-secondary-slate">
+          Cargando datos institucionales de la sesión de jefatura...
+        </div>
+      </div>
     )
-    showToast('Solicitud dictaminada y aprobada oficialmente por Jefatura.')
   }
 
-  const handleRejectRequest = (id: string) => {
-    setRequests(
-      requests.map((r) =>
-        r.id === id ? { ...r, estado: 'RECHAZADA', fechaResolucion: 'Hoy' } : r,
-      ),
+  if (!user) {
+    return (
+      <div className="bg-surface-lowest border border-border rounded-lg p-6 text-center text-secondary-slate">
+        <p className="text-base font-semibold text-secondary">Sesión de jefatura no disponible</p>
+        <p className="text-xs mt-1">Por favor inicie sesión para acceder al portal.</p>
+      </div>
     )
-    showToast('Solicitud dictaminada como improcedente conforme a reglamento escolar.')
   }
 
-  const filteredTeachers = teachers.filter(
-    (t) =>
-      t.nombreCompleto.toLowerCase().includes(searchDocente.toLowerCase()) ||
-      t.numeroNomina.toLowerCase().includes(searchDocente.toLowerCase()) ||
-      t.cedulaDgp.toLowerCase().includes(searchDocente.toLowerCase()),
-  )
-
-  const filteredGroups = groups.filter(
+  const q = searchGrupo.trim().toLowerCase()
+  const filteredGrupos = grupos.filter(
     (g) =>
-      g.nombreMateria.toLowerCase().includes(searchGrupo.toLowerCase()) ||
-      g.claveMateria.toLowerCase().includes(searchGrupo.toLowerCase()) ||
-      g.codigoGrupo.toLowerCase().includes(searchGrupo.toLowerCase()),
+      !q ||
+      g.materia.nombre.toLowerCase().includes(q) ||
+      g.materia.codigo.toLowerCase().includes(q) ||
+      g.claveGrupo.toLowerCase().includes(q) ||
+      (g.profesor?.nombreCompleto.toLowerCase().includes(q) ?? false)
   )
 
-  const teacherColumns: Column<StaffTeacher>[] = [
-    {
-      key: 'nomina',
-      title: 'Nómina',
-      render: (t) => <span className="font-mono font-bold text-xs text-primary">{t.numeroNomina}</span>,
-    },
-    {
-      key: 'docente',
-      title: 'Docente',
-      render: (t) => (
-        <div className="space-y-0.5">
-          <strong className="text-xs text-secondary block">{t.nombreCompleto}</strong>
-          <span className="text-[11px] text-secondary-slate block truncate max-w-xs">{t.gradoAcademico}</span>
-        </div>
-      ),
-    },
-    {
-      key: 'cedula',
-      title: 'Cédula DGP',
-      render: (t) => <span className="font-mono text-xs text-secondary-slate">{t.cedulaDgp}</span>,
-    },
-    {
-      key: 'plaza',
-      title: 'Plaza',
-      render: (t) => (
-        <Badge variant={t.tipoPlaza === 'TIEMPO_COMPLETO' ? 'info' : 'inactive'} className="text-[10px]">
-          {t.tipoPlaza === 'TIEMPO_COMPLETO' ? 'Tiempo Completo' : 'Asignatura'}
-        </Badge>
-      ),
-    },
-    {
-      key: 'horas',
-      title: 'Horas',
-      render: (t) => <span className="font-mono text-xs font-semibold text-secondary">{t.horasSemanales} hrs</span>,
-    },
-    {
-      key: 'estado',
-      title: 'Estado',
-      render: (t) => (
-        <Badge variant={t.estado === 'VIGENTE' ? 'success' : 'warning'} className="text-[10px]">
-          {t.estado}
-        </Badge>
-      ),
-    },
-    {
-      key: 'acciones',
-      title: 'Acciones',
-      render: (t) => (
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            className="px-2 py-1 text-xs"
-            onClick={() => alert(`Expediente docente de: ${t.nombreCompleto}`)}
-          >
-            <Eye className="w-3.5 h-3.5" />
-          </Button>
-        </div>
-      ),
-    },
-  ]
+  const qd = searchDocente.trim().toLowerCase()
+  const filteredProfesores = profesores.filter(
+    (p) =>
+      !qd ||
+      p.nombreCompleto.toLowerCase().includes(qd) ||
+      p.numeroEmpleado.toLowerCase().includes(qd) ||
+      p.correo.toLowerCase().includes(qd)
+  )
 
-  const groupColumns: Column<CurricularGroup>[] = [
+  const ocupacionTotal = resumen ? resumenOcupacionPct(resumen) : null
+
+  const grupoColumns: Column<JefeGrupo>[] = [
     {
       key: 'clave',
-      title: 'Clave',
-      render: (g) => <span className="font-mono font-bold text-xs text-primary">{g.claveMateria}</span>,
-    },
-    {
-      key: 'asignatura',
-      title: 'Asignatura',
-      render: (g) => <span className="text-xs font-bold text-secondary">{g.nombreMateria}</span>,
+      title: 'Materia',
+      render: (g) => (
+        <div className="space-y-0.5">
+          <span className="font-mono font-bold text-xs text-primary block">{g.materia.codigo}</span>
+          <span className="text-xs font-semibold text-secondary block">{g.materia.nombre}</span>
+        </div>
+      ),
     },
     {
       key: 'grupo',
       title: 'Grupo',
       render: (g) => (
         <span className="font-mono font-bold text-xs text-secondary bg-surface-canvas px-1.5 py-0.5 rounded border border-border-subtle">
-          {g.codigoGrupo}
+          {g.claveGrupo}
         </span>
       ),
     },
     {
-      key: 'docente',
-      title: 'Docente Titular',
-      render: (g) => <span className="text-xs text-secondary-slate">{g.docenteTitular}</span>,
+      key: 'semestre',
+      title: 'Sem.',
+      isNumeric: true,
+      render: (g) => <span className="font-mono text-xs">{g.materia.semestre ?? '—'}</span>,
     },
     {
-      key: 'espacio',
-      title: 'Espacio / Aula',
-      render: (g) => (
-        <div className="text-xs">
-          <strong className="text-secondary block">{g.aula}</strong>
-          <span className="text-[10px] text-secondary-slate">{g.edificio}</span>
-        </div>
-      ),
+      key: 'docente',
+      title: 'Profesor',
+      render: (g) =>
+        g.profesor ? (
+          <div className="text-xs">
+            <span className="text-secondary block">{g.profesor.nombreCompleto}</span>
+            <span className="font-mono text-[10px] text-secondary-slate">{g.profesor.numeroEmpleado}</span>
+          </div>
+        ) : (
+          <Badge variant="warning" className="text-[10px]">
+            SIN PROFESOR
+          </Badge>
+        ),
     },
     {
       key: 'horario',
-      title: 'Horario',
-      render: (g) => <span className="font-mono text-xs text-secondary-slate">{g.dias} {g.horario}</span>,
+      title: 'Horario / Aula',
+      render: (g) => (
+        <div className="text-xs">
+          <span className="font-mono text-secondary block">{formatHorarios(g.horarios)}</span>
+          <span className="text-[10px] text-secondary-slate">{formatAulas(g.horarios)}</span>
+        </div>
+      ),
     },
     {
       key: 'ocupacion',
       title: 'Ocupación',
-      render: (g) => (
-        <div className="text-xs">
-          <span className="font-bold text-secondary">{g.inscritos} / {g.capacidadMaxima}</span>
-          {g.sobrecuposEmitidos > 0 && (
-            <span className="text-[10px] text-amber-700 block font-medium">+{g.sobrecuposEmitidos} sobrecupo</span>
-          )}
-        </div>
-      ),
+      isNumeric: true,
+      render: (g) => {
+        const pct = ocupacionPct(g.inscritos, g.cupoMaximo)
+        return (
+          <div className="text-xs font-mono">
+            <span className="font-bold text-secondary">
+              {g.inscritos} / {g.cupoMaximo ?? '∞'}
+            </span>
+            {pct !== null && <span className="text-[10px] text-secondary-slate block">{pct}%</span>}
+          </div>
+        )
+      },
     },
     {
       key: 'estado',
       title: 'Estado',
       render: (g) => (
-        <Badge variant={g.estado === 'ABIERTO' ? 'success' : 'inactive'} className="text-[10px]">
+        <Badge variant={grupoEstadoBadge(g.estado)} className="text-[10px]">
           {g.estado}
+        </Badge>
+      ),
+    },
+  ]
+
+  const profesorColumns: Column<JefeProfesor>[] = [
+    {
+      key: 'nomina',
+      title: 'No. empleado',
+      render: (p) => <span className="font-mono font-bold text-xs text-primary">{p.numeroEmpleado}</span>,
+    },
+    {
+      key: 'docente',
+      title: 'Profesor',
+      render: (p) => (
+        <div className="space-y-0.5">
+          <strong className="text-xs text-secondary block">{p.nombreCompleto}</strong>
+          <span className="text-[11px] text-secondary-slate block">{p.correo}</span>
+        </div>
+      ),
+    },
+    {
+      key: 'carga',
+      title: 'Grupos (periodo activo)',
+      isNumeric: true,
+      render: (p) => <span className="font-mono text-xs font-semibold">{p.gruposAsignadosPeriodoActivo}</span>,
+    },
+    {
+      key: 'estado',
+      title: 'Estado',
+      render: (p) => (
+        <Badge variant={p.estado === 'ACTIVO' ? 'success' : 'inactive'} className="text-[10px]">
+          {p.estado}
         </Badge>
       ),
     },
@@ -274,74 +286,38 @@ export const JefeDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Toast Notifier */}
-      {toastMessage && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-lg flex items-center gap-2 shadow-sm animate-fade-in text-sm">
-          <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
-
-      {/* Header Institucional Jefatura de Carrera */}
+      {/* Encabezado: identidad real de la sesión */}
       <div className="bg-surface-lowest rounded-lg border border-border shadow-sm p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          <div className="relative">
-            <div className="w-16 h-16 rounded-xl bg-primary/10 border-2 border-primary/20 flex items-center justify-center text-primary font-bold text-2xl shadow-inner">
-              AM
-            </div>
-            <span className="absolute -bottom-1 -right-1 w-6 h-6 bg-primary text-white rounded-full flex items-center justify-center shadow-sm" title="Jefe Titular Verificado">
-              <Award className="w-3.5 h-3.5 shrink-0" />
-            </span>
+          <div className="w-16 h-16 rounded-lg bg-primary/10 border-2 border-primary/20 flex items-center justify-center text-primary font-bold text-2xl font-mono">
+            {getInitials(user.nombreCompleto)}
           </div>
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-2xl font-bold text-secondary tracking-tight">
-                {mockJefeCareerProfile.titularNombre}
-              </h1>
+              <h1 className="text-2xl font-bold text-secondary tracking-tight">{user.nombreCompleto}</h1>
               <Badge variant="info" className="text-[11px] font-semibold uppercase">
-                Jefe de Carrera Titular
+                Jefe de Carrera
               </Badge>
             </div>
             <p className="text-xs text-secondary-slate">
-              {mockJefeCareerProfile.carrera} •{' '}
-              <strong className="text-secondary font-mono">CCT: {mockJefeCareerProfile.cct}</strong>
+              {user.carreraNombre || 'Carrera no disponible'}
+              {user.carreraCodigo && (
+                <>
+                  {' '}• <strong className="text-secondary font-mono">{user.carreraCodigo}</strong>
+                </>
+              )}
             </p>
-            <div className="flex items-center gap-3 pt-1 text-[11px] text-secondary-slate flex-wrap font-mono">
-              <span className="flex items-center gap-1 text-primary font-semibold">
-                <FileCheck className="w-3.5 h-3.5 shrink-0" />
-                RBAC Scope: [ING-SIS]
-              </span>
-              <span>•</span>
-              <span>Periodo Activo: {mockJefeCareerProfile.periodoActivo}</span>
-              <span>•</span>
-              <span className="text-emerald-700 font-semibold">OIDC SSO Activo</span>
-            </div>
+            <p className="text-[11px] text-secondary-slate font-mono">
+              Periodo activo: {resumen?.periodoActivo ? `${resumen.periodoActivo.codigo} — ${resumen.periodoActivo.nombre}` : 'Sin periodo activo'}
+            </p>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2 self-start md:self-auto shrink-0">
-          <Button
-            variant="secondary"
-            size="md"
-            leftIcon={<Users className="w-4 h-4 shrink-0" />}
-            onClick={() => setIsAddTeacherModalOpen(true)}
-          >
-            Adscribir Profesor
-          </Button>
-          <Button
-            variant="primary"
-            size="md"
-            leftIcon={<PlusCircle className="w-4 h-4 shrink-0" />}
-            onClick={() => setIsAddGroupModalOpen(true)}
-          >
-            Aperturar Grupo
-          </Button>
         </div>
       </div>
 
-      {/* 4 Bento Cards de Métricas */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* KPI 1: Matrícula Activa */}
+      {resumenError && <ErrorBox error={resumenError} onRetry={loadResumen} />}
+
+      {/* Métricas reales de la carrera */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" data-testid="jefe-kpis">
         <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">Matrícula Activa</span>
@@ -349,41 +325,38 @@ export const JefeDashboard: React.FC = () => {
               <Users className="w-4 h-4" />
             </div>
           </div>
-          <div className="my-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-primary font-mono">{mockJefeCareerProfile.matriculaTotal}</span>
-              <span className="text-xs text-secondary-slate">alumnos</span>
-            </div>
-            <div className="w-full bg-surface-canvas rounded-full h-1.5 overflow-hidden mt-2 border border-border-subtle">
-              <div className="bg-primary h-full rounded-full" style={{ width: '94.2%' }}></div>
-            </div>
+          <div className="my-2 flex items-baseline gap-2">
+            <span className="text-3xl font-extrabold text-primary font-mono">{resumen?.alumnosActivos ?? '—'}</span>
+            <span className="text-xs text-secondary-slate">alumnos</span>
           </div>
-          <span className="text-[11px] text-secondary-slate">Capacidad instalada al 94.2%</span>
+          <span className="text-[11px] text-secondary-slate">Alumnos activos adscritos a la carrera</span>
         </Card>
 
-        {/* KPI 2: Grupos Ofertados */}
         <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">Grupos Ofertados</span>
+            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">Grupos del Periodo</span>
             <div className="p-1.5 bg-blue-50 text-primary rounded">
               <Calendar className="w-4 h-4" />
             </div>
           </div>
           <div className="my-2">
             <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-secondary font-mono">{mockJefeCareerProfile.gruposTotales}</span>
-              <span className="text-xs text-secondary-slate">secciones</span>
+              <span className="text-3xl font-extrabold text-secondary font-mono">{resumen?.grupos.total ?? '—'}</span>
+              <span className="text-xs text-secondary-slate">grupos</span>
             </div>
-            <div className="flex items-center gap-2 mt-2 text-[11px] text-secondary-slate">
-              <span className="inline-block w-2 h-2 rounded-full bg-emerald-600"></span> 41 Abiertos
-              <span className="inline-block w-2 h-2 rounded-full bg-secondary"></span> 5 Planeados
-              <span className="inline-block w-2 h-2 rounded-full bg-red-600"></span> 2 Cerrados
-            </div>
+            {resumen && (
+              <div className="flex items-center gap-2 mt-2 text-[11px] text-secondary-slate font-mono">
+                <span>{resumen.grupos.abiertos} abiertos</span>·<span>{resumen.grupos.planeados} planeados</span>·
+                <span>{resumen.grupos.cerrados} cerrados</span>
+              </div>
+            )}
           </div>
-          <span className="text-[11px] text-secondary-slate">{mockJefeCareerProfile.periodoActivo}</span>
+          <span className="text-[11px] text-secondary-slate font-mono">
+            Ocupación: {resumen ? `${resumen.inscritos} / ${resumen.cupoTotal}` : '—'}
+            {ocupacionTotal !== null && ` (${ocupacionTotal}%)`}
+          </span>
         </Card>
 
-        {/* KPI 3: Planta Docente */}
         <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">Planta Docente</span>
@@ -391,344 +364,142 @@ export const JefeDashboard: React.FC = () => {
               <Award className="w-4 h-4" />
             </div>
           </div>
-          <div className="my-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-primary font-mono">{mockJefeCareerProfile.docentesAdscritos}</span>
-              <span className="text-xs text-secondary-slate">profesores</span>
-            </div>
-            <div className="flex justify-between text-[11px] text-secondary-slate mt-2">
-              <span>19 Tiempo Completo</span>
-              <span>5 Asignatura</span>
-            </div>
+          <div className="my-2 flex items-baseline gap-2">
+            <span className="text-3xl font-extrabold text-primary font-mono">{resumen?.profesoresActivos ?? '—'}</span>
+            <span className="text-xs text-secondary-slate">profesores activos</span>
           </div>
-          <span className="text-[11px] text-secondary-slate">Carga prom: 18.5 hrs/sem</span>
+          <span
+            className={`text-[11px] font-semibold flex items-center gap-1 ${
+              resumen && resumen.gruposSinProfesor > 0 ? 'text-amber-700' : 'text-secondary-slate'
+            }`}
+          >
+            <UserX className="w-3.5 h-3.5" />
+            {resumen ? `${resumen.gruposSinProfesor} grupo(s) sin profesor asignado` : '—'}
+          </span>
         </Card>
 
-        {/* KPI 4: Sobrecupos Emitidos */}
         <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">Sobrecupos Emitidos</span>
+            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">Solicitudes Pendientes</span>
             <div className="p-1.5 bg-amber-50 text-amber-700 rounded">
               <FileCheck className="w-4 h-4" />
             </div>
           </div>
-          <div className="my-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-secondary font-mono">{mockJefeCareerProfile.sobrecuposUtilizados}</span>
-              <span className="text-xs text-secondary-slate">/ {mockJefeCareerProfile.sobrecuposMaximos} máx</span>
-            </div>
-            <div className="w-full bg-surface-canvas rounded-full h-1.5 overflow-hidden mt-2 border border-border-subtle">
-              <div className="bg-amber-500 h-full rounded-full" style={{ width: '68%' }}></div>
-            </div>
+          <div className="my-2 flex items-baseline gap-2">
+            <span className="text-3xl font-extrabold text-secondary font-mono">{resumen?.solicitudesPendientes ?? '—'}</span>
+            <span className="text-xs text-secondary-slate">por dictaminar</span>
           </div>
-          <span className="text-[11px] text-emerald-700 font-semibold">8 disponibles según reglamento</span>
+          <span className="text-[11px] text-secondary-slate">Pendientes o en revisión de alumnos de la carrera</span>
         </Card>
       </div>
 
-      {/* Tabs Switcher */}
+      {/* Pestañas */}
       <div className="bg-surface-lowest p-1 rounded-lg border border-border flex items-center gap-1 overflow-x-auto shadow-sm">
-        <button
-          onClick={() => setActiveTab('docentes')}
-          className={`flex items-center gap-2 px-4 py-2 rounded text-xs font-semibold transition-all ${
-            activeTab === 'docentes'
-              ? 'bg-primary text-white shadow-sm'
-              : 'text-secondary-slate hover:bg-surface-canvas hover:text-secondary'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          Planta Docente Adscrita ({teachers.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('grupos')}
-          className={`flex items-center gap-2 px-4 py-2 rounded text-xs font-semibold transition-all ${
-            activeTab === 'grupos'
-              ? 'bg-primary text-white shadow-sm'
-              : 'text-secondary-slate hover:bg-surface-canvas hover:text-secondary'
-          }`}
-        >
-          <BookOpen className="w-4 h-4" />
-          Oferta Curricular & Horarios ({groups.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('inscripciones')}
-          className={`flex items-center gap-2 px-4 py-2 rounded text-xs font-semibold transition-all ${
-            activeTab === 'inscripciones'
-              ? 'bg-primary text-white shadow-sm'
-              : 'text-secondary-slate hover:bg-surface-canvas hover:text-secondary'
-          }`}
-        >
-          <FileCheck className="w-4 h-4" />
-          Inscripciones y Sobrecupos ({requests.length})
-        </button>
+        {(
+          [
+            ['grupos', BookOpen, `Grupos y Horarios (${grupos.length})`],
+            ['docentes', Users, `Planta Docente (${profesores.length})`],
+          ] as const
+        ).map(([tab, Icon, label]) => (
+          <button
+            key={tab}
+            onClick={() => setActiveTab(tab)}
+            className={`flex items-center gap-2 px-4 py-2 rounded text-xs font-semibold transition-all ${
+              activeTab === tab
+                ? 'bg-primary text-white shadow-sm'
+                : 'text-secondary-slate hover:bg-surface-canvas hover:text-secondary'
+            }`}
+          >
+            <Icon className="w-4 h-4" />
+            {label}
+          </button>
+        ))}
       </div>
 
-      {/* Tab 1: Planta Docente */}
-      {activeTab === 'docentes' && (
-        <Card className="border border-border shadow-sm">
-          <div className="p-4 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-secondary">Plantilla de Catedráticos Departamentales</h2>
-              <p className="text-xs text-secondary-slate">
-                Alcance legal de jefatura: Alta y conclusión de adscripción departamental conforme a permisos RBAC.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="relative flex items-center">
-                <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary-slate pointer-events-none shrink-0" />
-                <input
-                  type="text"
-                  placeholder="Buscar docente o nómina..."
-                  value={searchDocente}
-                  onChange={(e) => setSearchDocente(e.target.value)}
-                  className="pl-8 pr-3 py-1.5 text-xs bg-surface-canvas border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary w-56"
-                />
-              </div>
-              <Button variant="secondary" size="sm" onClick={() => navigate('/jefe_carrera/docentes')}>
-                Vista Avanzada
-              </Button>
-            </div>
-          </div>
-
-          <Table
-            columns={teacherColumns}
-            data={filteredTeachers}
-            rowKey={(t) => t.id}
-          />
-        </Card>
-      )}
-
-      {/* Tab 2: Oferta Curricular */}
       {activeTab === 'grupos' && (
         <Card className="border border-border shadow-sm">
           <div className="p-4 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold text-secondary">Programación Curricular y Grupos Acreditados</h2>
+              <h2 className="text-sm font-bold text-secondary">Grupos de la carrera</h2>
               <p className="text-xs text-secondary-slate">
-                Planificación docente y asignación de aulas conforme al modelo curricular ISC-2020-RET.
+                {periodoGrupos ? `Periodo ${periodoGrupos.codigo} (${periodoGrupos.estado})` : 'Sin periodo seleccionado'}
               </p>
             </div>
             <div className="flex items-center gap-2">
+              {periodos.length > 0 && (
+                <select
+                  aria-label="Periodo académico"
+                  value={periodoId}
+                  onChange={(e) => {
+                    setPeriodoId(e.target.value)
+                    loadGrupos(e.target.value)
+                  }}
+                  className="py-1.5 px-2 text-xs bg-surface-canvas border border-border-strong rounded focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  {periodos.map((p) => (
+                    <option key={p.periodoAcademicoId} value={p.periodoAcademicoId}>
+                      {p.codigo} · {p.estado}
+                    </option>
+                  ))}
+                </select>
+              )}
               <div className="relative flex items-center">
-                <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary-slate pointer-events-none shrink-0" />
+                <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary-slate pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Buscar asignatura o grupo..."
+                  placeholder="Buscar materia, grupo o profesor..."
                   value={searchGrupo}
                   onChange={(e) => setSearchGrupo(e.target.value)}
-                  className="pl-8 pr-3 py-1.5 text-xs bg-surface-canvas border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary w-56"
+                  className="pl-8 pr-3 py-1.5 text-xs bg-surface-canvas border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary w-64"
                 />
               </div>
-              <Button variant="secondary" size="sm" onClick={() => navigate('/jefe_carrera/oferta')}>
-                Programador Completo
-              </Button>
             </div>
           </div>
-
-          <Table
-            columns={groupColumns}
-            data={filteredGroups}
-            rowKey={(g) => g.id}
-          />
+          {gruposError ? (
+            <ErrorBox error={gruposError} onRetry={() => loadGrupos(periodoId)} />
+          ) : (
+            <Table
+              columns={grupoColumns}
+              data={filteredGrupos}
+              isLoading={gruposLoading}
+              rowKey={(g) => g.grupoId}
+              emptyMessage="No hay grupos registrados para su carrera en este periodo."
+            />
+          )}
         </Card>
       )}
 
-      {/* Tab 3: Inscripciones y Sobrecupos */}
-      {activeTab === 'inscripciones' && (
+      {activeTab === 'docentes' && (
         <Card className="border border-border shadow-sm">
           <div className="p-4 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold text-secondary">Resolución de Sobrecupos y Solicitudes de Alumnos</h2>
-              <p className="text-xs text-secondary-slate">
-                Dictaminación en primera instancia conforme al reglamento institucional de inscripciones.
-              </p>
+              <h2 className="text-sm font-bold text-secondary">Profesores adscritos a la carrera</h2>
+              <p className="text-xs text-secondary-slate">Adscripción vigente y carga de grupos en el periodo activo.</p>
             </div>
-            <Badge variant="info" className="text-xs">
-              {requests.filter((r) => r.estado === 'EN_REVISION').length} Pendientes de Dictamen
-            </Badge>
+            <div className="relative flex items-center">
+              <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary-slate pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Buscar profesor, número o correo..."
+                value={searchDocente}
+                onChange={(e) => setSearchDocente(e.target.value)}
+                className="pl-8 pr-3 py-1.5 text-xs bg-surface-canvas border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary w-64"
+              />
+            </div>
           </div>
-
-          <div className="divide-y divide-border-subtle">
-            {requests.map((req) => (
-              <div key={req.id} className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-surface-canvas/40 transition-colors">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-bold text-primary bg-primary/10 px-2 py-0.5 rounded">
-                      {req.folio}
-                    </span>
-                    <strong className="text-sm text-secondary">{req.titulo}</strong>
-                    <Badge
-                      variant={
-                        req.estado === 'APROBADA'
-                          ? 'success'
-                          : req.estado === 'RECHAZADA'
-                          ? 'danger'
-                          : 'warning'
-                      }
-                      className="text-[10px]"
-                    >
-                      {req.estado}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-secondary-slate">
-                    Alumno: <strong className="text-secondary">{req.solicitante}</strong> (Matrícula: {req.matricula}) • Fecha: {req.fechaSolicitud}
-                  </p>
-                  <p className="text-xs text-secondary-muted italic">"{req.observaciones}"</p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {req.estado === 'EN_REVISION' ? (
-                    <>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        leftIcon={<Check className="w-3.5 h-3.5 shrink-0" />}
-                        onClick={() => handleApproveRequest(req.id)}
-                      >
-                        Autorizar
-                      </Button>
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        leftIcon={<X className="w-3.5 h-3.5 shrink-0" />}
-                        onClick={() => handleRejectRequest(req.id)}
-                      >
-                        Rechazar
-                      </Button>
-                    </>
-                  ) : (
-                    <span className="text-xs font-mono font-medium text-secondary-slate">
-                      Dictaminado: {req.fechaResolucion || 'Concluido'}
-                    </span>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+          {profesoresError ? (
+            <ErrorBox error={profesoresError} onRetry={loadProfesores} />
+          ) : (
+            <Table
+              columns={profesorColumns}
+              data={filteredProfesores}
+              isLoading={profesoresLoading}
+              rowKey={(p) => p.profesorId}
+              emptyMessage="No hay profesores adscritos a su carrera."
+            />
+          )}
         </Card>
       )}
-
-      {/* Modal: Adscribir Profesor */}
-      <Modal
-        isOpen={isAddTeacherModalOpen}
-        onClose={() => setIsAddTeacherModalOpen(false)}
-        title="Adscribir Nuevo Catedrático a la División"
-      >
-        <form onSubmit={handleAddTeacher} className="space-y-4">
-          <p className="text-xs text-secondary-slate">
-            Registra a un docente en el catálogo departamental de la carrera. Se validará su cédula ante el expediente de DGP y Recursos Humanos.
-          </p>
-          <Input
-            label="Nombre Completo del Docente (con grado)"
-            placeholder="Ej. Dr. Mario Alberto Juárez"
-            value={newTeacherName}
-            onChange={(e) => setNewTeacherName(e.target.value)}
-            required
-          />
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Número de Nómina"
-              placeholder="DOC-8921"
-              value={newTeacherNomina}
-              onChange={(e) => setNewTeacherNomina(e.target.value)}
-              required
-            />
-            <Input
-              label="Cédula Profesional DGP"
-              placeholder="5491204-DGP"
-              value={newTeacherCedula}
-              onChange={(e) => setNewTeacherCedula(e.target.value)}
-              required
-            />
-          </div>
-          <Select
-            label="Tipo de Nombramiento / Plaza"
-            value={newTeacherPlaza}
-            onChange={(e) => setNewTeacherPlaza(e.target.value as 'TIEMPO_COMPLETO' | 'ASIGNATURA')}
-            options={[
-              { label: 'Tiempo Completo (20 - 40 hrs)', value: 'TIEMPO_COMPLETO' },
-              { label: 'Por Asignatura (8 - 16 hrs)', value: 'ASIGNATURA' },
-            ]}
-          />
-          <div className="flex justify-end gap-2 pt-2 border-t border-border-subtle">
-            <Button variant="ghost" type="button" onClick={() => setIsAddTeacherModalOpen(false)}>
-              Cancelar
-            </Button>
-            <Button variant="primary" type="submit">
-              Adscribir Docente
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Modal: Aperturar Grupo */}
-      <Modal
-        isOpen={isAddGroupModalOpen}
-        onClose={() => setIsAddGroupModalOpen(false)}
-        title="Aperturar Nuevo Grupo en la Oferta Curricular"
-      >
-        <form onSubmit={handleAddGroup} className="space-y-4">
-          <p className="text-xs text-secondary-slate">
-            Registra una nueva sección curricular. Se verificará automáticamente que no existan traslapes en el espacio asignado.
-          </p>
-          <Input
-            label="Nombre de la Asignatura"
-            placeholder="Ej. Pentesting y Ciberdefensa"
-            value={newGroupMateria}
-            onChange={(e) => setNewGroupMateria(e.target.value)}
-            required
-          />
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Clave de Asignatura"
-              placeholder="CS-702"
-              value={newGroupClave}
-              onChange={(e) => setNewGroupClave(e.target.value)}
-              required
-            />
-            <Input
-              label="Código de Grupo"
-              placeholder="7CV1"
-              value={newGroupCodigo}
-              onChange={(e) => setNewGroupCodigo(e.target.value)}
-              required
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Aula / Laboratorio"
-              placeholder="Lab Redes 2"
-              value={newGroupAula}
-              onChange={(e) => setNewGroupAula(e.target.value)}
-              required
-            />
-            <Input
-              label="Docente Titular Asignado"
-              placeholder="Dr. Antonio Méndez"
-              value={newGroupDocente}
-              onChange={(e) => setNewGroupDocente(e.target.value)}
-              required
-            />
-          </div>
-          <Input
-            label="Número de Parciales"
-            type="number"
-            min={1}
-            max={6}
-            value={newGroupParciales}
-            onChange={(e) => setNewGroupParciales(Math.max(1, Math.min(6, parseInt(e.target.value, 10) || 1)))}
-            helperText="Rango institucional permitido: 1 a 6 parciales (por defecto 3)."
-            required
-          />
-          <div className="flex justify-end gap-2 pt-2 border-t border-border-subtle">
-            <Button variant="ghost" type="button" onClick={() => setIsAddGroupModalOpen(false)}>
-              Cancelar
-            </Button>
-            <Button variant="primary" type="submit">
-              Aperturar Sección
-            </Button>
-          </div>
-        </form>
-      </Modal>
     </div>
   )
 }

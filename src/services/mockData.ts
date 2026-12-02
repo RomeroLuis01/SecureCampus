@@ -710,30 +710,6 @@ export interface CurricularGroup {
   estado: 'ABIERTO' | 'CERRADO' | 'PLANIFICADO'
 }
 
-export interface JefeCareerProfile {
-  id: string
-  cct: string
-  carrera: string
-  clavePrograma: string
-  titularNombre: string
-  titularGrado: string
-  nombramiento: string
-  fechaNombramiento: string
-  vigenciaNombramiento: string
-  email: string
-  telefono: string
-  extension: string
-  oficina: string
-  periodoActivo: string
-  matriculaTotal: number
-  gruposTotales: number
-  docentesAdscritos: number
-  sobrecuposMaximos: number
-  sobrecuposUtilizados: number
-  eficienciaTerminal: number
-  facultadesEstatutarias: string[]
-}
-
 export interface DetailedStudentRequest {
   id: string
   folio: string
@@ -967,37 +943,6 @@ export const mockCurricularGroups: CurricularGroup[] = [
     estado: 'ABIERTO',
   },
 ]
-
-// 11. Mock Data para Perfil de Jefatura
-export const mockJefeCareerProfile: JefeCareerProfile = {
-  id: 'jef-001',
-  cct: 'ING-SIS-09',
-  carrera: 'Ingeniería en Sistemas Computacionales & Ciberseguridad',
-  clavePrograma: 'ISC-2020-RET / CVE-PROG: 402213',
-  titularNombre: 'Mtro. Alejandro Martínez Solís',
-  titularGrado: 'Maestro en Ciencias en Computación y Ciberseguridad',
-  nombramiento: 'Jefe de Carrera Titular por Consejo Técnico Consultivo',
-  fechaNombramiento: '16 de Enero de 2024',
-  vigenciaNombramiento: 'Enero 2024 - Enero 2027 (Periodo Estatutario Trienal)',
-  email: 'a.martinez@securecampus.edu',
-  telefono: '+52 (55) 5729-6000',
-  extension: '5420 / 5421',
-  oficina: 'Edificio de Gobierno, Ala Norte, Jefatura ISC Despacho 201',
-  periodoActivo: '2026-B (AGO-DIC)',
-  matriculaTotal: 958,
-  gruposTotales: 48,
-  docentesAdscritos: 24,
-  sobrecuposMaximos: 25,
-  sobrecuposUtilizados: 17,
-  eficienciaTerminal: 89.4,
-  facultadesEstatutarias: [
-    'Autorización y revocación de adscripción departamental docente (profesores.crear, profesores.desactivar)',
-    'Apertura, fusión y cierre de grupos académicos y asignación de horarios sin colisión (grupos.crear, horarios.asignar)',
-    'Dictamen y emisión de sobrecupos con validez oficial conforme al límite reglamentario (inscripciones.sobrecupo)',
-    'Validación formal de actas de calificaciones ordinarias y extraordinarias antes del cierre de periodo',
-    'Resolución en primera instancia de solicitudes de trámites, equivalencias y bajas temporales',
-  ],
-}
 
 // 12. Mock Data para Solicitudes Estudiantiles
 export const mockStudentDetailedRequests: DetailedStudentRequest[] = [

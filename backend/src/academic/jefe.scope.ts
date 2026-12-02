@@ -38,6 +38,27 @@ export function resolveCarreraScope(user: AuthUserProfile | undefined): CarreraS
   return { kind: 'carreras', carreraIds: Array.from(new Set(carreraIds)) };
 }
 
+/**
+ * Carreras del portal Jefe de Carrera: solo las asignaciones JEFE_CARRERA de la sesión.
+ * A diferencia de resolveCarreraScope, aquí no existe ámbito global: el portal muestra
+ * únicamente la(s) carrera(s) que el usuario dirige, aunque además fuera ADMINISTRADOR.
+ */
+export function resolveJefeCarreraIds(user: AuthUserProfile | undefined): string[] {
+  if (!user) {
+    throw new AppClientError('No autenticado', 401);
+  }
+
+  const carreraIds = (user.roles ?? [])
+    .filter((r) => r.codigo === 'JEFE_CARRERA' && typeof r.carreraId === 'string' && r.carreraId)
+    .map((r) => r.carreraId as string);
+
+  if (carreraIds.length === 0) {
+    throw new AppClientError('Acceso denegado: sin ámbito de carrera asignado', 403);
+  }
+
+  return Array.from(new Set(carreraIds));
+}
+
 export function isCarreraInScope(scope: CarreraScope, carreraId: string): boolean {
   return scope.kind === 'global' || scope.carreraIds.includes(carreraId);
 }

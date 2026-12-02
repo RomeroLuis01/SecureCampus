@@ -482,3 +482,155 @@ export async function updateTeacherProfile(
     'Acceso denegado: no tiene autorización para actualizar este perfil docente'
   );
 }
+
+// ===========================================================================
+// Jefe de Carrera (portal /jefe_carrera)
+// La carrera se determina en el servidor a partir de la sesión: estas funciones
+// nunca envían IDs de carrera, persona ni usuario.
+// ===========================================================================
+
+export type JefePeriodoEstado = 'PLANEADO' | 'ACTIVO' | 'CERRADO' | 'CANCELADO';
+export type JefeGrupoEstado = 'PLANEADO' | 'ABIERTO' | 'CERRADO' | 'CANCELADO';
+
+export interface JefePeriodo {
+  periodoAcademicoId: string;
+  codigo: string;
+  nombre: string;
+  fechaInicio: string;
+  fechaFin: string;
+  estado: JefePeriodoEstado;
+}
+
+export interface JefeCarrera {
+  carreraId: string;
+  codigo: string;
+  nombre: string;
+}
+
+export interface JefePerfil {
+  nombreCompleto: string;
+  correo: string;
+  telefono: string | null;
+  carreras: JefeCarrera[];
+  periodoActivo: JefePeriodo | null;
+}
+
+export interface JefeResumen {
+  periodoActivo: JefePeriodo | null;
+  alumnosActivos: number;
+  profesoresActivos: number;
+  grupos: { total: number; planeados: number; abiertos: number; cerrados: number; cancelados: number };
+  inscritos: number;
+  cupoTotal: number;
+  gruposSinProfesor: number;
+  solicitudesPendientes: number;
+}
+
+export interface JefeGrupoHorario {
+  diaSemana: number;
+  horaInicio: string;
+  horaFin: string;
+  aula: string | null;
+}
+
+export interface JefeGrupo {
+  grupoId: string;
+  claveGrupo: string;
+  estado: JefeGrupoEstado;
+  cupoMaximo: number | null;
+  numeroParciales: number;
+  inscritos: number;
+  lugaresDisponibles: number | null;
+  carreraCodigo: string;
+  materia: { carreraMateriaId: string; codigo: string; nombre: string; semestre: number | null };
+  profesor: { profesorId: string; numeroEmpleado: string; nombreCompleto: string } | null;
+  horarios: JefeGrupoHorario[];
+}
+
+export interface JefeGruposResponse {
+  periodo: JefePeriodo | null;
+  grupos: JefeGrupo[];
+}
+
+export interface JefeProfesor {
+  profesorId: string;
+  numeroEmpleado: string;
+  nombreCompleto: string;
+  correo: string;
+  estado: 'ACTIVO' | 'INACTIVO';
+  gruposAsignadosPeriodoActivo: number;
+}
+
+export interface JefeMateriaPlan {
+  carreraMateriaId: string;
+  carreraCodigo: string;
+  codigo: string;
+  nombre: string;
+  creditos: number;
+  semestre: number | null;
+  esObligatoria: boolean;
+  estado: 'ACTIVA' | 'INACTIVA';
+}
+
+export interface JefeCatalogos {
+  materias: JefeMateriaPlan[];
+  periodos: JefePeriodo[];
+}
+
+async function jefeGet<T>(path: string, fallback: string): Promise<T> {
+  const response = await fetch(`${API_BASE}/jefe${path}`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+  return parseAcademicResponse<T>(
+    response,
+    fallback,
+    'Acceso denegado: no tiene autorización para consultar esta información de jefatura'
+  );
+}
+
+export function getJefePerfil(): Promise<JefePerfil> {
+  return jefeGet<JefePerfil>('/perfil', 'Error al consultar el perfil de jefatura');
+}
+
+export function getJefeResumen(): Promise<JefeResumen> {
+  return jefeGet<JefeResumen>('/resumen', 'Error al consultar el resumen de la carrera');
+}
+
+export function getJefeGrupos(periodoId?: string): Promise<JefeGruposResponse> {
+  const qs = periodoId ? `?periodoId=${encodeURIComponent(periodoId)}` : '';
+  return jefeGet<JefeGruposResponse>(`/grupos${qs}`, 'Error al consultar los grupos de la carrera');
+}
+
+export function getJefeProfesores(): Promise<JefeProfesor[]> {
+  return jefeGet<JefeProfesor[]>('/profesores', 'Error al consultar la planta docente');
+}
+
+export function getJefeCatalogos(): Promise<JefeCatalogos> {
+  return jefeGet<JefeCatalogos>('/catalogos', 'Error al consultar los catálogos académicos');
+}
+
+/**
+ * Actualiza exclusivamente el teléfono de contacto del jefe autenticado.
+ * Usa la protección CSRF existente por Origin y la cookie HttpOnly de sesión.
+ */
+export async function updateJefeTelefono(telefono: string): Promise<JefePerfil> {
+  const isBrowser = typeof window !== 'undefined' && typeof window.document !== 'undefined';
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (!isBrowser && typeof window !== 'undefined' && window.location?.origin) {
+    headers['Origin'] = window.location.origin;
+  }
+
+  const response = await fetch(`${API_BASE}/jefe/perfil`, {
+    method: 'PATCH',
+    headers,
+    credentials: 'include',
+    body: JSON.stringify({ telefono }),
+  });
+
+  return parseAcademicResponse<JefePerfil>(
+    response,
+    'Error al actualizar el teléfono de contacto',
+    'Acceso denegado: no tiene autorización para actualizar este perfil'
+  );
+}
