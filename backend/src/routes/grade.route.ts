@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { requireAuth, requireRoles, requirePermissions } from '../auth/auth.middleware.js';
-import { capturePartialGrade, getGroupGrades } from '../academic/grade.service.js';
+import { capturePartialGrade, getGroupGrades, hasAtMostTwoDecimals } from '../academic/grade.service.js';
 import { AppClientError } from '../middleware/errorHandler.js';
 
 export const gradeRouter = Router();
@@ -19,7 +19,8 @@ const captureGradeSchema = z.object({
   valorCalificacion: z
     .number()
     .min(0, 'La calificación mínima es 0')
-    .max(100, 'La calificación máxima es 100'),
+    .max(100, 'La calificación máxima es 100')
+    .refine(hasAtMostTwoDecimals, 'La calificación no puede tener más de dos decimales'),
 });
 
 /**

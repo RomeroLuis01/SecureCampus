@@ -46,6 +46,16 @@ export function roundToDecimals(value: number, decimals: number = 0): number {
   return Number(Math.round(Number(value + 'e' + decimals)) + 'e-' + decimals);
 }
 
+/**
+ * Verifies that a finite numeric grade has at most 2 decimal places (matching PostgreSQL numeric(5,2)).
+ */
+export function hasAtMostTwoDecimals(value: number): boolean {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return false;
+  }
+  return roundToDecimals(value, 2) === value;
+}
+
 export function calculateFinalGrade(
   parciales: Array<number | { numeroParcial?: number; valor: number | null; estado?: string }>,
   numeroParcialesGrupo: number
@@ -141,15 +151,20 @@ export async function capturePartialGrade(params: {
 
   if (
     typeof valorCalificacion !== 'number' ||
-    isNaN(valorCalificacion) ||
+    !Number.isFinite(valorCalificacion) ||
     valorCalificacion < 0 ||
     valorCalificacion > 100
   ) {
     throw new AppClientError('La calificación debe ser un valor numérico entre 0 y 100', 400);
   }
 
+  if (!hasAtMostTwoDecimals(valorCalificacion)) {
+    throw new AppClientError('La calificación no puede tener más de dos decimales', 400);
+  }
+
   return withUserTransaction(profesorUsuarioId, async (client) => {
-    // 1. Verify enrollment, group membership, academic states, and active teacher assignment
+    // 1. Lock academic parent-to-child rows (period -> group -> enrollment) and active teacher assignment
+    //    in deterministic order with FOR SHARE to prevent concurrent state/revocation races inside the transaction.
     const enrollmentInfo = await client.query<{
       inscripcion_id: string;
       grupo_id: string;
@@ -169,15 +184,21 @@ export async function capturePartialGrade(params: {
          EXISTS (
            SELECT 1
            FROM academico.v_grupos_autorizados_profesor vapg
+           JOIN academico.asignaciones_profesor_grupo apg
+             ON apg.grupo_id = vapg.grupo_id
+            AND apg.profesor_id = vapg.profesor_id
+            AND apg.revocado_en IS NULL
            JOIN academico.profesores p ON p.profesor_id = vapg.profesor_id
            WHERE vapg.grupo_id = g.grupo_id
              AND p.persona_id = $2
              AND p.estado = 'ACTIVO'
+           FOR SHARE OF apg, p
          ) AS esta_autorizado
        FROM academico.inscripciones i
        JOIN academico.grupos g ON g.grupo_id = i.grupo_id
        JOIN academico.periodos_academicos pa ON pa.periodo_academico_id = g.periodo_academico_id
-       WHERE i.inscripcion_id = $1`,
+       WHERE i.inscripcion_id = $1
+       FOR SHARE OF pa, g, i`,
       [inscripcionId, profesorPersonaId]
     );
 
@@ -291,19 +312,24 @@ export async function capturePartialGrade(params: {
         [inscripcionId, calculation.calificacionFinal, profesorUsuarioId]
       );
     } else {
-      // If pending, preserve pending final state
+      // If pending, preserve pending final state and clear capture/update traceability fields
+      // to satisfy ck_calificaciones_coherencia_captura even if transitioning from CAPTURADA.
       await client.query(
         `INSERT INTO academico.calificaciones (
            inscripcion_id,
            valor_calificacion,
            estado,
            capturada_por_usuario_id,
-           capturada_en
+           capturada_en,
+           actualizada_por_usuario_id
          )
-         VALUES ($1, NULL, 'PENDIENTE', NULL, NULL)
+         VALUES ($1, NULL, 'PENDIENTE', NULL, NULL, NULL)
          ON CONFLICT (inscripcion_id) DO UPDATE
          SET valor_calificacion = NULL,
              estado = 'PENDIENTE',
+             capturada_por_usuario_id = NULL,
+             capturada_en = NULL,
+             actualizada_por_usuario_id = NULL,
              actualizado_en = CURRENT_TIMESTAMP`,
         [inscripcionId]
       );
@@ -390,6 +416,7 @@ export async function getGroupGrades(
     JOIN nucleo.personas pe ON pe.persona_id = a.persona_id
     LEFT JOIN academico.calificaciones c ON c.inscripcion_id = i.inscripcion_id
     WHERE i.grupo_id = $1
+      AND i.estado IN ('INSCRITO', 'COMPLETADA')
     ORDER BY a.matricula ASC
   `;
 
@@ -457,7 +484,7 @@ export async function getGroupGrades(
     if (s.calificacion_final !== null && s.calificacion_final !== undefined) {
       const parsed = parseFloat(String(s.calificacion_final));
       if (!isNaN(parsed)) {
-        finalNum = Math.round(parsed);
+        finalNum = roundToDecimals(parsed, 0);
       }
     }
 

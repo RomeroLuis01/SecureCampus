@@ -11,7 +11,10 @@ import {
   type CapturePartialGradeResponse,
 } from '../../../src/services/academicClient.js';
 import { AuthApiError } from '../../../src/services/authClient.js';
-import { validatePartialGradeInput } from '../../../src/pages/profesor/teacherViewHelpers.js';
+import {
+  executePartialGradeSave,
+  validatePartialGradeInput,
+} from '../../../src/pages/profesor/teacherViewHelpers.js';
 
 const mockUseAuth = vi.fn();
 
@@ -177,12 +180,19 @@ describe('Teacher Grades Frontend Integration (Etapa 5 - Unit Tests)', () => {
     it('4. validatePartialGradeInput valida rangos y parciales según configuración del grupo', () => {
       expect(validatePartialGradeInput('95', 1, 3)).toEqual({ isValid: true, value: 95 });
       expect(validatePartialGradeInput('87.5', 2, 4)).toEqual({ isValid: true, value: 87.5 });
+      expect(validatePartialGradeInput('87.75', 2, 4)).toEqual({ isValid: true, value: 87.75 });
       expect(validatePartialGradeInput('0', 1, 2)).toEqual({ isValid: true, value: 0 });
+      expect(validatePartialGradeInput('0.00', 1, 2)).toEqual({ isValid: true, value: 0 });
       expect(validatePartialGradeInput('100', 2, 2)).toEqual({ isValid: true, value: 100 });
+      expect(validatePartialGradeInput('100.00', 2, 2)).toEqual({ isValid: true, value: 100 });
 
       expect(validatePartialGradeInput('', 1, 3).isValid).toBe(false);
       expect(validatePartialGradeInput('-1', 1, 3).isValid).toBe(false);
+      expect(validatePartialGradeInput('-0.01', 1, 3).isValid).toBe(false);
       expect(validatePartialGradeInput('101', 1, 3).isValid).toBe(false);
+      expect(validatePartialGradeInput('100.01', 1, 3).isValid).toBe(false);
+      expect(validatePartialGradeInput('85.555', 1, 3).isValid).toBe(false);
+      expect(validatePartialGradeInput('85.500', 1, 3).isValid).toBe(false);
       expect(validatePartialGradeInput('abc', 1, 3).isValid).toBe(false);
       expect(validatePartialGradeInput('80', 4, 3).isValid).toBe(false);
       expect(validatePartialGradeInput('80', 0, 3).isValid).toBe(false);
@@ -288,6 +298,124 @@ describe('Teacher Grades Frontend Integration (Etapa 5 - Unit Tests)', () => {
 
       expect(await p1).toBe(false);
       expect(activeState).toEqual(secondGrades);
+    });
+
+    it('9. executePartialGradeSave guarda sin cambiar de grupo y recarga matriz exitosamente', async () => {
+      const savedResp: CapturePartialGradeResponse = {
+        inscripcionId: INS_1,
+        numeroParcial: 1,
+        valorCalificacion: 92,
+        calificacionFinal: null,
+        estadoCalificacion: 'PENDIENTE',
+        estadoFinal: 'PENDIENTE',
+      };
+
+      const persistSpy = vi.fn().mockResolvedValueOnce(savedResp);
+      const reloadSpy = vi.fn().mockResolvedValueOnce({ ok: true });
+
+      const outcome = await executePartialGradeSave({
+        targetGroupId: GRP_1,
+        payload: { inscripcionId: INS_1, numeroParcial: 1, valorCalificacion: 92 },
+        getActiveGroupId: () => GRP_1,
+        persistGrade: persistSpy,
+        reloadGroupGrades: reloadSpy,
+      });
+
+      expect(persistSpy).toHaveBeenCalledTimes(1);
+      expect(reloadSpy).toHaveBeenCalledWith(GRP_1);
+      expect(outcome).toEqual({
+        persisted: true,
+        saved: savedResp,
+        reloaded: true,
+        reloadFailed: false,
+        isSameGroup: true,
+        reloadErrorMessage: undefined,
+      });
+    });
+
+    it('10. Cambiar de grupo con POST pendiente no recarga el grupo anterior ni falla la persistencia', async () => {
+      let currentGroupId = GRP_1;
+      let resolvePost!: (val: CapturePartialGradeResponse) => void;
+      const postPromise = new Promise<CapturePartialGradeResponse>((r) => {
+        resolvePost = r;
+      });
+      const reloadSpy = vi.fn();
+
+      const pendingOutcome = executePartialGradeSave({
+        targetGroupId: GRP_1,
+        payload: { inscripcionId: INS_1, numeroParcial: 1, valorCalificacion: 88 },
+        getActiveGroupId: () => currentGroupId,
+        persistGrade: () => postPromise,
+        reloadGroupGrades: reloadSpy,
+      });
+
+      // El profesor cambia al Grupo 2 mientras el POST del Grupo 1 está en vuelo
+      currentGroupId = GRP_2;
+
+      const savedResp: CapturePartialGradeResponse = {
+        inscripcionId: INS_1,
+        numeroParcial: 1,
+        valorCalificacion: 88,
+        calificacionFinal: null,
+        estadoCalificacion: 'PENDIENTE',
+        estadoFinal: 'PENDIENTE',
+      };
+      resolvePost(savedResp);
+
+      const outcome = await pendingOutcome;
+
+      expect(reloadSpy).not.toHaveBeenCalled();
+      expect(outcome.persisted).toBe(true);
+      expect(outcome.saved).toEqual(savedResp);
+      expect(outcome.reloaded).toBe(false);
+      expect(outcome.reloadFailed).toBe(false);
+      expect(outcome.isSameGroup).toBe(false);
+    });
+
+    it('11. Si POST persiste pero falla la recarga GET, mantiene persisted=true y señaliza fallo solo de recarga', async () => {
+      const savedResp: CapturePartialGradeResponse = {
+        inscripcionId: INS_1,
+        numeroParcial: 2,
+        valorCalificacion: 95,
+        calificacionFinal: null,
+        estadoCalificacion: 'PENDIENTE',
+        estadoFinal: 'PENDIENTE',
+      };
+
+      const outcome = await executePartialGradeSave({
+        targetGroupId: GRP_1,
+        payload: { inscripcionId: INS_1, numeroParcial: 2, valorCalificacion: 95 },
+        getActiveGroupId: () => GRP_1,
+        persistGrade: vi.fn().mockResolvedValueOnce(savedResp),
+        reloadGroupGrades: vi
+          .fn()
+          .mockResolvedValueOnce({ ok: false, errorMessage: 'Timeout al recargar matriz' }),
+      });
+
+      expect(outcome.persisted).toBe(true);
+      expect(outcome.saved).toEqual(savedResp);
+      expect(outcome.reloaded).toBe(false);
+      expect(outcome.reloadFailed).toBe(true);
+      expect(outcome.isSameGroup).toBe(true);
+      expect(outcome.reloadErrorMessage).toBe('Timeout al recargar matriz');
+    });
+
+    it('12. Calificaciones.tsx implementa guardas anti-carrera y preservación de matriz ante fallo de recarga', () => {
+      const source = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/pages/profesor/Calificaciones.tsx'),
+        'utf-8'
+      );
+
+      expect(source).toContain('groupsRequestIdRef');
+      expect(source).toContain('selectedGroupIdRef');
+      expect(source).toContain('groupGradesRef');
+      expect(source).toContain('executePartialGradeSave');
+      expect(source).toContain('reloadWarning');
+      expect(source).toContain('grades-reload-warning');
+      expect(source).toContain('Reintentar consulta');
+      expect(source).toContain('isLoadingGrades && !groupGrades');
+      expect(source).toContain('step="0.01"');
+      expect(source).not.toContain('step="any"');
     });
   });
 });

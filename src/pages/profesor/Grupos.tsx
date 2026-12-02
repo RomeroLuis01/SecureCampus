@@ -68,16 +68,30 @@ export const TeacherGroupsView: React.FC = () => {
   const [isLoadingRoster, setIsLoadingRoster] = useState<boolean>(false)
   const [rosterError, setRosterError] = useState<{ message: string; statusCode?: number } | null>(null)
 
-  // Contador monotónico para descartar respuestas tardías si el usuario cambia de grupo rápidamente
+  // Contadores monotónicos para descartar respuestas tardías ante actualizaciones o cambios rápidos
+  const groupsRequestIdRef = useRef(0)
   const rosterRequestIdRef = useRef(0)
 
   const loadGroups = useCallback(async () => {
+    const currentRequestId = ++groupsRequestIdRef.current
     setIsLoadingGroups(true)
     setGroupsError(null)
     try {
       const data = await getTeacherAssignedGroups()
+      if (currentRequestId !== groupsRequestIdRef.current) {
+        return
+      }
       setGroups(data)
+      // Invalidar caché de alumnos al actualizar grupos para evitar mostrar listas obsoletas
+      setRostersByGroup({})
+      setRosterError(null)
+      setSelectedGroup((prev) =>
+        prev ? data.find((g) => g.grupoId === prev.grupoId) || null : null
+      )
     } catch (err: unknown) {
+      if (currentRequestId !== groupsRequestIdRef.current) {
+        return
+      }
       if (err instanceof AuthApiError) {
         setGroupsError({ message: err.message, statusCode: err.status })
       } else {
@@ -89,7 +103,9 @@ export const TeacherGroupsView: React.FC = () => {
         })
       }
     } finally {
-      setIsLoadingGroups(false)
+      if (currentRequestId === groupsRequestIdRef.current) {
+        setIsLoadingGroups(false)
+      }
     }
   }, [])
 

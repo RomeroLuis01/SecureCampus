@@ -362,5 +362,21 @@ describe('Teacher Frontend Integration (Etapa 4 - Unit Tests)', () => {
       expect(cache[sampleGroups[0].grupoId]).toBeUndefined();
       expect(cache[sampleGroups[1].grupoId]).toEqual(secondResponse);
     });
+
+    it('11. Dashboard.tsx y Grupos.tsx protegen loadGroups contra respuestas tardías e invalidan caché rostersByGroup', () => {
+      const dashSource = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/pages/profesor/Dashboard.tsx'),
+        'utf-8'
+      );
+      const groupsSource = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/pages/profesor/Grupos.tsx'),
+        'utf-8'
+      );
+
+      expect(dashSource).toContain('groupsRequestIdRef');
+      expect(groupsSource).toContain('groupsRequestIdRef');
+      expect(groupsSource).toContain('setRostersByGroup({})');
+      expect(groupsSource).toContain('rosterRequestIdRef');
+    });
   });
 });

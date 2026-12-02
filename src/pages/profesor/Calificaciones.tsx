@@ -27,7 +27,10 @@ import {
   type TeacherAssignedGroup,
   type TeacherGroupGradesResponse,
 } from '../../services'
-import { validatePartialGradeInput } from './teacherViewHelpers'
+import {
+  executePartialGradeSave,
+  validatePartialGradeInput,
+} from './teacherViewHelpers'
 
 function makeCellKey(inscripcionId: string, numeroParcial: number): string {
   return `${inscripcionId}:${numeroParcial}`
@@ -50,20 +53,30 @@ export const TeacherGradesView: React.FC = () => {
   const [groupGrades, setGroupGrades] = useState<TeacherGroupGradesResponse | null>(null)
   const [isLoadingGrades, setIsLoadingGrades] = useState<boolean>(false)
   const [gradesError, setGradesError] = useState<{ message: string; statusCode?: number } | null>(null)
+  const [reloadWarning, setReloadWarning] = useState<string | null>(null)
 
   // 4. Edición y guardado por celda (inscripcionId:numeroParcial)
   const [draftValues, setDraftValues] = useState<Record<string, string>>({})
   const [savingCells, setSavingCells] = useState<Record<string, boolean>>({})
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
-  // Contador monotónico para descartar respuestas tardías al cambiar de grupo rápidamente
+  // Contadores monotónicos y referencias activas para prevenir condiciones de carrera
+  const groupsRequestIdRef = useRef(0)
   const gradesRequestIdRef = useRef(0)
+  const selectedGroupIdRef = useRef(selectedGroupId)
+  selectedGroupIdRef.current = selectedGroupId
+  const groupGradesRef = useRef(groupGrades)
+  groupGradesRef.current = groupGrades
 
   const loadGroups = useCallback(async () => {
+    const currentRequestId = ++groupsRequestIdRef.current
     setIsLoadingGroups(true)
     setGroupsError(null)
     try {
       const data = await getTeacherAssignedGroups()
+      if (currentRequestId !== groupsRequestIdRef.current) {
+        return
+      }
       setGroups(data)
       setSelectedGroupId((prev) => {
         if (prev && data.some((g) => g.grupoId === prev)) {
@@ -72,6 +85,9 @@ export const TeacherGradesView: React.FC = () => {
         return data[0]?.grupoId || ''
       })
     } catch (err: unknown) {
+      if (currentRequestId !== groupsRequestIdRef.current) {
+        return
+      }
       if (err instanceof AuthApiError) {
         setGroupsError({ message: err.message, statusCode: err.status })
       } else {
@@ -83,61 +99,101 @@ export const TeacherGradesView: React.FC = () => {
         })
       }
     } finally {
-      setIsLoadingGroups(false)
-    }
-  }, [])
-
-  const loadGroupGrades = useCallback(async (grupoId: string, clearDrafts = true) => {
-    if (!grupoId) {
-      setGroupGrades(null)
-      return
-    }
-
-    const currentRequestId = ++gradesRequestIdRef.current
-    setIsLoadingGrades(true)
-    setGradesError(null)
-
-    try {
-      const data = await getTeacherGroupGrades(grupoId)
-      if (currentRequestId !== gradesRequestIdRef.current) {
-        return
-      }
-      setGroupGrades(data)
-      if (clearDrafts) {
-        setDraftValues({})
-      }
-    } catch (err: unknown) {
-      if (currentRequestId !== gradesRequestIdRef.current) {
-        return
-      }
-      if (err instanceof AuthApiError) {
-        setGradesError({ message: err.message, statusCode: err.status })
-      } else {
-        setGradesError({
-          message:
-            err instanceof Error
-              ? err.message
-              : 'Error de conexión al consultar las calificaciones del grupo.',
-        })
-      }
-    } finally {
-      if (currentRequestId === gradesRequestIdRef.current) {
-        setIsLoadingGrades(false)
+      if (currentRequestId === groupsRequestIdRef.current) {
+        setIsLoadingGroups(false)
       }
     }
   }, [])
+
+  const loadGroupGrades = useCallback(
+    async (
+      grupoId: string,
+      clearDrafts = true,
+      preserveExistingOnError = false
+    ): Promise<{ ok: boolean; errorMessage?: string }> => {
+      if (!grupoId) {
+        setGroupGrades(null)
+        setReloadWarning(null)
+        return { ok: true }
+      }
+
+      const currentRequestId = ++gradesRequestIdRef.current
+      setIsLoadingGrades(true)
+      setGradesError(null)
+      if (!preserveExistingOnError) {
+        setReloadWarning(null)
+      }
+
+      try {
+        const data = await getTeacherGroupGrades(grupoId)
+        if (
+          currentRequestId !== gradesRequestIdRef.current ||
+          selectedGroupIdRef.current !== grupoId
+        ) {
+          return { ok: true }
+        }
+        setGroupGrades(data)
+        setGradesError(null)
+        setReloadWarning(null)
+        if (clearDrafts) {
+          setDraftValues({})
+        }
+        return { ok: true }
+      } catch (err: unknown) {
+        if (
+          currentRequestId !== gradesRequestIdRef.current ||
+          selectedGroupIdRef.current !== grupoId
+        ) {
+          return { ok: false }
+        }
+
+        const errMessage =
+          err instanceof Error
+            ? err.message
+            : 'Error de conexión al consultar las calificaciones del grupo.'
+        const statusCode = err instanceof AuthApiError ? err.status : undefined
+
+        // Si ya existe una matriz cargada para este grupo y estamos recargando, conservarla visible
+        if (
+          preserveExistingOnError &&
+          groupGradesRef.current !== null &&
+          groupGradesRef.current.grupoId === grupoId
+        ) {
+          setReloadWarning(errMessage)
+          setGradesError(null)
+        } else {
+          setGroupGrades(null)
+          setReloadWarning(null)
+          setGradesError({ message: errMessage, statusCode })
+        }
+
+        return { ok: false, errorMessage: errMessage }
+      } finally {
+        if (currentRequestId === gradesRequestIdRef.current) {
+          setIsLoadingGrades(false)
+        }
+      }
+    },
+    []
+  )
 
   useEffect(() => {
     loadGroups()
   }, [loadGroups])
 
   useEffect(() => {
+    selectedGroupIdRef.current = selectedGroupId
     if (selectedGroupId) {
       setSelectedParcial('ALL')
       setFeedback(null)
-      loadGroupGrades(selectedGroupId, true)
-    } else {
+      setReloadWarning(null)
       setGroupGrades(null)
+      loadGroupGrades(selectedGroupId, true, false)
+    } else {
+      ++gradesRequestIdRef.current
+      setGroupGrades(null)
+      setReloadWarning(null)
+      setGradesError(null)
     }
   }, [selectedGroupId, loadGroupGrades])
 
@@ -165,6 +221,7 @@ export const TeacherGradesView: React.FC = () => {
     persistedValue: number | null
   ) => {
     if (!selectedGroup) return
+    const targetGroupId = selectedGroup.grupoId
     const key = makeCellKey(inscripcionId, numeroParcial)
 
     // Prevenir envíos duplicados mientras la celda está guardando
@@ -190,39 +247,51 @@ export const TeacherGradesView: React.FC = () => {
     setFeedback(null)
 
     try {
-      const saved = await capturePartialGrade(selectedGroup.grupoId, {
-        inscripcionId,
-        numeroParcial,
-        valorCalificacion: validation.value,
+      const outcome = await executePartialGradeSave({
+        targetGroupId,
+        payload: {
+          inscripcionId,
+          numeroParcial,
+          valorCalificacion: validation.value,
+        },
+        getActiveGroupId: () => selectedGroupIdRef.current,
+        persistGrade: capturePartialGrade,
+        reloadGroupGrades: (grupoId) => loadGroupGrades(grupoId, false, true),
       })
 
-      // Limpiar borrador de esa celda y recargar desde PostgreSQL
-      setDraftValues((prev) => {
-        const next = { ...prev }
-        delete next[key]
-        return next
-      })
+      if (outcome.persisted && outcome.saved) {
+        // Limpiar borrador de esa inscripción persistida sin afectar borradores de otros grupos
+        setDraftValues((prev) => {
+          const next = { ...prev }
+          delete next[key]
+          return next
+        })
 
-      await loadGroupGrades(selectedGroup.grupoId, false)
+        // Solo actualizar avisos si el docente continúa viendo el grupo guardado
+        if (outcome.isSameGroup) {
+          const saved = outcome.saved
+          const baseSuccess = `Parcial ${saved.numeroParcial} guardado (${saved.valorCalificacion}).${
+            saved.calificacionFinal !== null
+              ? ` Calificación final calculada: ${saved.calificacionFinal}.`
+              : ' Calificación final pendiente de completar parciales.'
+          }`
 
-      setFeedback({
-        type: 'success',
-        text: `Parcial ${saved.numeroParcial} guardado (${saved.valorCalificacion}).${
-          saved.calificacionFinal !== null
-            ? ` Calificación final calculada: ${saved.calificacionFinal}.`
-            : ' Calificación final pendiente de completar parciales.'
-        }`,
-      })
-    } catch (err: unknown) {
-      // Conservar draftValues y datos anteriores ante error
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo guardar la calificación parcial en el servidor.'
-      setFeedback({
-        type: 'error',
-        text: msg,
-      })
+          setFeedback({
+            type: 'success',
+            text: outcome.reloadFailed
+              ? `${baseSuccess} Sin embargo, no fue posible actualizar automáticamente la tabla; puedes reintentar la consulta.`
+              : baseSuccess,
+          })
+        }
+      } else if (outcome.isSameGroup) {
+        // Conservar draftValues y datos anteriores ante error de guardado en el grupo activo
+        setFeedback({
+          type: 'error',
+          text:
+            outcome.saveErrorMessage ||
+            'No se pudo guardar la calificación parcial en el servidor.',
+        })
+      }
     } finally {
       setSavingCells((prev) => {
         const next = { ...prev }
@@ -437,7 +506,7 @@ export const TeacherGradesView: React.FC = () => {
           <Button
             variant="secondary"
             size="md"
-            onClick={() => selectedGroupId && loadGroupGrades(selectedGroupId, false)}
+            onClick={() => selectedGroupId && loadGroupGrades(selectedGroupId, false, true)}
             disabled={isLoadingGrades}
             leftIcon={<RefreshCw className={`w-4 h-4 ${isLoadingGrades ? 'animate-spin' : ''}`} />}
           >
@@ -446,8 +515,36 @@ export const TeacherGradesView: React.FC = () => {
         </div>
       </div>
 
+      {/* Aviso no destructivo cuando el guardado persistió o había tabla previa pero falló la recarga */}
+      {reloadWarning && groupGrades && (
+        <div
+          role="alert"
+          className="p-4 bg-amber-50 border border-amber-300 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900"
+          data-testid="grades-reload-warning"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <strong className="block font-bold">
+                No fue posible actualizar la información mostrada desde el servidor
+              </strong>
+              <p className="mt-0.5">{reloadWarning}</p>
+            </div>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => selectedGroupId && loadGroupGrades(selectedGroupId, false, true)}
+            disabled={isLoadingGrades}
+            leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${isLoadingGrades ? 'animate-spin' : ''}`} />}
+          >
+            Reintentar consulta
+          </Button>
+        </div>
+      )}
+
       {/* 2. Contenido Principal: Carga / Error / Vacío / Matriz Real */}
-      {isLoadingGrades ? (
+      {isLoadingGrades && !groupGrades ? (
         <Card>
           <CardBody className="p-12 flex flex-col items-center justify-center text-center space-y-3">
             <Loader2 className="w-7 h-7 text-primary animate-spin" />
@@ -561,7 +658,7 @@ export const TeacherGradesView: React.FC = () => {
                             <div className="inline-flex items-center gap-1.5">
                               <input
                                 type="number"
-                                step="any"
+                                step="0.01"
                                 min="0"
                                 max="100"
                                 placeholder="—"

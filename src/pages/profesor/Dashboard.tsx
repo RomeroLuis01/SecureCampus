@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   BookOpen,
@@ -55,14 +55,22 @@ export const TeacherDashboard: React.FC = () => {
   const [groups, setGroups] = useState<TeacherAssignedGroup[]>([])
   const [isLoadingGroups, setIsLoadingGroups] = useState<boolean>(true)
   const [groupsError, setGroupsError] = useState<{ message: string; statusCode?: number } | null>(null)
+  const groupsRequestIdRef = useRef(0)
 
   const loadAssignedGroups = useCallback(async () => {
+    const currentRequestId = ++groupsRequestIdRef.current
     setIsLoadingGroups(true)
     setGroupsError(null)
     try {
       const data = await getTeacherAssignedGroups()
+      if (currentRequestId !== groupsRequestIdRef.current) {
+        return
+      }
       setGroups(data)
     } catch (err: unknown) {
+      if (currentRequestId !== groupsRequestIdRef.current) {
+        return
+      }
       if (err instanceof AuthApiError) {
         setGroupsError({ message: err.message, statusCode: err.status })
       } else {
@@ -74,7 +82,9 @@ export const TeacherDashboard: React.FC = () => {
         })
       }
     } finally {
-      setIsLoadingGroups(false)
+      if (currentRequestId === groupsRequestIdRef.current) {
+        setIsLoadingGroups(false)
+      }
     }
   }, [])
 

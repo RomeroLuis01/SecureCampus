@@ -159,6 +159,26 @@ export interface CapturePartialGradeResponse {
   estadoFinal: 'PENDIENTE' | 'CAPTURADA';
 }
 
+export interface TeacherCareerItem {
+  carreraId: string;
+  codigo: string;
+  nombre: string;
+  fechaInicio: string;
+}
+
+export interface TeacherProfileResponse {
+  nombreCompleto: string;
+  correo: string;
+  telefono: string | null;
+  numeroEmpleado: string;
+  estado: 'ACTIVO' | 'INACTIVO';
+  carreras: TeacherCareerItem[];
+}
+
+export interface UpdateTeacherProfilePayload {
+  telefono: string;
+}
+
 const API_BASE = '/api/v1';
 
 async function parseAcademicResponse<T>(
@@ -412,5 +432,53 @@ export async function capturePartialGrade(
     response,
     'Error al guardar la calificación parcial',
     'Acceso denegado: no tiene autorización para capturar calificaciones en este grupo'
+  );
+}
+
+/**
+ * Fetches the authenticated professor's institutional profile from the backend.
+ * Sends HttpOnly session cookie automatically and relies exclusively on server-side session identity.
+ */
+export async function getTeacherProfile(): Promise<TeacherProfileResponse> {
+  const response = await fetch(`${API_BASE}/profesor/perfil`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+
+  return parseAcademicResponse<TeacherProfileResponse>(
+    response,
+    'Error al consultar el perfil docente',
+    'Acceso denegado: no tiene autorización para consultar este perfil docente'
+  );
+}
+
+/**
+ * Updates exclusively the contact phone number of the authenticated professor.
+ * Reuses the repository's existing Origin-based CSRF protection and HttpOnly session cookies.
+ */
+export async function updateTeacherProfile(
+  payload: UpdateTeacherProfilePayload
+): Promise<TeacherProfileResponse> {
+  // In browsers, 'Origin' is set automatically by the engine on mutating requests (PATCH/POST).
+  // Mirror authClient.ts for non-browser test/SSR runtimes where window.location.origin is available.
+  const isBrowser = typeof window !== 'undefined' && typeof window.document !== 'undefined';
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (!isBrowser && typeof window !== 'undefined' && window.location?.origin) {
+    headers['Origin'] = window.location.origin;
+  }
+
+  const response = await fetch(`${API_BASE}/profesor/perfil`, {
+    method: 'PATCH',
+    headers,
+    credentials: 'include',
+    body: JSON.stringify({ telefono: payload.telefono }),
+  });
+
+  return parseAcademicResponse<TeacherProfileResponse>(
+    response,
+    'Error al actualizar el teléfono de contacto',
+    'Acceso denegado: no tiene autorización para actualizar este perfil docente'
   );
 }

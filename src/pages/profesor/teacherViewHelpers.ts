@@ -1,4 +1,13 @@
-import type { TeacherAssignedGroup, TeacherGroupSchedule } from '../../services/academicClient'
+import type {
+  CapturePartialGradePayload,
+  CapturePartialGradeResponse,
+  TeacherAssignedGroup,
+  TeacherCareerItem,
+  TeacherGroupSchedule,
+  TeacherProfileResponse,
+  UpdateTeacherProfilePayload,
+} from '../../services/academicClient'
+import { AuthApiError } from '../../services/authClient'
 
 export interface TeacherDashboardMetrics {
   totalGrupos: number
@@ -78,8 +87,11 @@ export interface PartialValidationResult {
   error?: string
 }
 
+const GRADE_TWO_DECIMALS_REGEX = /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/
+
 /**
  * Preventive frontend validation for a partial grade input before calling the backend.
+ * Enforces range [0, 100] and at most 2 decimal places (matching numeric(5,2) in PostgreSQL).
  * Backend remains the authoritative validator.
  */
 export function validatePartialGradeInput(
@@ -110,8 +122,230 @@ export function validatePartialGradeInput(
     }
   }
 
+  if (!GRADE_TWO_DECIMALS_REGEX.test(trimmed)) {
+    return {
+      isValid: false,
+      error: 'La calificación no puede tener más de dos decimales.',
+    }
+  }
+
   return {
     isValid: true,
     value: numeric,
+  }
+}
+
+export interface PhoneValidationResult {
+  isValid: boolean
+  normalized?: string
+  error?: string
+}
+
+const TEACHER_PHONE_REGEX = /^[0-9+\-()\s.]+$/
+
+/**
+ * Preventive frontend validation for professor contact phone input.
+ * Matches backend contract: trimmed length between 7 and 30 chars, allowed phone characters only.
+ */
+export function validateTeacherPhoneInput(rawPhone: string): PhoneValidationResult {
+  if (typeof rawPhone !== 'string') {
+    return {
+      isValid: false,
+      error: 'El teléfono de contacto es obligatorio.',
+    }
+  }
+
+  const trimmed = rawPhone.trim()
+  if (trimmed.length === 0) {
+    return {
+      isValid: false,
+      error: 'Ingrese un teléfono de contacto válido.',
+    }
+  }
+
+  if (trimmed.length < 7) {
+    return {
+      isValid: false,
+      error: 'El teléfono debe tener al menos 7 caracteres.',
+    }
+  }
+
+  if (trimmed.length > 30) {
+    return {
+      isValid: false,
+      error: 'El teléfono no puede exceder 30 caracteres.',
+    }
+  }
+
+  if (!TEACHER_PHONE_REGEX.test(trimmed)) {
+    return {
+      isValid: false,
+      error: 'El teléfono solo puede contener dígitos, espacios, +, -, () y puntos.',
+    }
+  }
+
+  return {
+    isValid: true,
+    normalized: trimmed,
+  }
+}
+
+/**
+ * Deduplicates academic career affiliations by carreraId preserving backend order.
+ */
+export function deduplicateTeacherCareers(
+  carreras: TeacherCareerItem[] | undefined | null
+): TeacherCareerItem[] {
+  if (!carreras || carreras.length === 0) {
+    return []
+  }
+
+  const seen = new Set<string>()
+  const unique: TeacherCareerItem[] = []
+  for (const career of carreras) {
+    if (!career || !career.carreraId || seen.has(career.carreraId)) {
+      continue
+    }
+    seen.add(career.carreraId)
+    unique.push(career)
+  }
+  return unique
+}
+
+/**
+ * Computes two-letter initials from a professor full name.
+ */
+export function getTeacherInitials(nombreCompleto: string | undefined | null): string {
+  if (!nombreCompleto) return 'DOC'
+  const parts = nombreCompleto.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return 'DOC'
+  if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase()
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+}
+
+export interface TeacherProfileUpdateOutcome {
+  ok: boolean
+  profile: TeacherProfileResponse
+  editPhone: string
+  validationError: string | null
+  saveError: { message: string; statusCode?: number } | null
+  saveSuccess: boolean
+}
+
+/**
+ * Coordinates preventive phone validation and backend persistence while preserving
+ * the previous confirmed profile and edited phone value if validation or API fails.
+ */
+export async function executeTeacherPhoneUpdate(
+  currentProfile: TeacherProfileResponse,
+  rawEditPhone: string,
+  persistPhone: (payload: UpdateTeacherProfilePayload) => Promise<TeacherProfileResponse>
+): Promise<TeacherProfileUpdateOutcome> {
+  const validation = validateTeacherPhoneInput(rawEditPhone)
+  if (!validation.isValid || !validation.normalized) {
+    return {
+      ok: false,
+      profile: currentProfile,
+      editPhone: rawEditPhone,
+      validationError: validation.error || 'Teléfono inválido.',
+      saveError: null,
+      saveSuccess: false,
+    }
+  }
+
+  try {
+    const updatedProfile = await persistPhone({ telefono: validation.normalized })
+    return {
+      ok: true,
+      profile: updatedProfile,
+      editPhone: updatedProfile.telefono ?? '',
+      validationError: null,
+      saveError: null,
+      saveSuccess: true,
+    }
+  } catch (err: unknown) {
+    const saveError =
+      err instanceof AuthApiError
+        ? { message: err.message, statusCode: err.status }
+        : {
+            message:
+              err instanceof Error
+                ? err.message
+                : 'Error de conexión al actualizar el teléfono de contacto.',
+          }
+
+    return {
+      ok: false,
+      profile: currentProfile,
+      editPhone: rawEditPhone,
+      validationError: null,
+      saveError,
+      saveSuccess: false,
+    }
+  }
+}
+
+export interface PartialSaveOrchestrationResult {
+  persisted: boolean
+  saved?: CapturePartialGradeResponse
+  reloaded: boolean
+  reloadFailed: boolean
+  isSameGroup: boolean
+  reloadErrorMessage?: string
+  saveErrorMessage?: string
+}
+
+/**
+ * Coordinates partial grade persistence and post-save reload without cancelling an accepted
+ * save or overwriting a newly selected group if the teacher switches groups mid-flight.
+ */
+export async function executePartialGradeSave(params: {
+  targetGroupId: string
+  payload: CapturePartialGradePayload
+  getActiveGroupId: () => string
+  persistGrade: (
+    grupoId: string,
+    payload: CapturePartialGradePayload
+  ) => Promise<CapturePartialGradeResponse>
+  reloadGroupGrades: (grupoId: string) => Promise<{ ok: boolean; errorMessage?: string }>
+}): Promise<PartialSaveOrchestrationResult> {
+  const { targetGroupId, payload, getActiveGroupId, persistGrade, reloadGroupGrades } = params
+
+  try {
+    const saved = await persistGrade(targetGroupId, payload)
+
+    if (getActiveGroupId() !== targetGroupId) {
+      return {
+        persisted: true,
+        saved,
+        reloaded: false,
+        reloadFailed: false,
+        isSameGroup: false,
+      }
+    }
+
+    const reloadResult = await reloadGroupGrades(targetGroupId)
+    const isStillSame = getActiveGroupId() === targetGroupId
+
+    return {
+      persisted: true,
+      saved,
+      reloaded: reloadResult.ok,
+      reloadFailed: !reloadResult.ok,
+      isSameGroup: isStillSame,
+      reloadErrorMessage: reloadResult.errorMessage,
+    }
+  } catch (err: unknown) {
+    const saveErrorMessage =
+      err instanceof Error
+        ? err.message
+        : 'No se pudo guardar la calificación parcial en el servidor.'
+    return {
+      persisted: false,
+      reloaded: false,
+      reloadFailed: false,
+      isSameGroup: getActiveGroupId() === targetGroupId,
+      saveErrorMessage,
+    }
   }
 }
