@@ -104,6 +104,7 @@ describe('Academic Features & Security Audit Suite', () => {
 
       const groupA = await createGroup({
         periodoAcademicoId: 'per-2026b',
+        carreraMateriaId: 'cm-1',
         claveGrupo: 'GRUPO-A',
         cupoMaximo: 25,
         numeroParciales: 3,
@@ -111,6 +112,7 @@ describe('Academic Features & Security Audit Suite', () => {
 
       const groupB = await createGroup({
         periodoAcademicoId: 'per-2026b',
+        carreraMateriaId: 'cm-2',
         claveGrupo: 'GRUPO-B',
         cupoMaximo: 25,
         numeroParciales: 5,
