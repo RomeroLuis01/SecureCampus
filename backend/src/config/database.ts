@@ -1,11 +1,31 @@
 import pg from 'pg';
 import type { QueryResult, QueryResultRow, PoolConfig } from 'pg';
 import { config } from './env.js';
+import { validateTestDatabaseUrl } from './testDbGuard.js';
 
 const { Pool } = pg;
 
+function resolveDatabaseConnectionString(): string {
+  if (process.env.SECURECAMPUS_E2E_ISOLATED === 'true') {
+    if (config.NODE_ENV !== 'test') {
+      throw new Error(
+        `[E2E Isolation Error] SECURECAMPUS_E2E_ISOLATED requires NODE_ENV=test. Received '${config.NODE_ENV}'.`
+      );
+    }
+    const validated = validateTestDatabaseUrl(process.env.TEST_DATABASE_URL);
+    if (validated.databaseName !== 'securecampus_test') {
+      throw new Error(
+        `[E2E Isolation Error] Isolated E2E backend requires database 'securecampus_test'. Received '${validated.databaseName}'.`
+      );
+    }
+    return validated.connectionString;
+  }
+
+  return config.DATABASE_URL;
+}
+
 const poolConfig: PoolConfig = {
-  connectionString: config.DATABASE_URL,
+  connectionString: resolveDatabaseConnectionString(),
   max: config.DB_POOL_MAX,
   connectionTimeoutMillis: config.DB_CONNECTION_TIMEOUT_MS,
   idleTimeoutMillis: config.DB_IDLE_TIMEOUT_MS,

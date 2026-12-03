@@ -19,6 +19,7 @@
     "test": "vitest run --config vitest.config.unit.ts",
     "test:unit": "vitest run --config vitest.config.unit.ts",
     "test:integration": "vitest run --config vitest.config.integration.ts",
+    "test:e2e": "playwright test --config playwright.config.ts",
     "test:all": "vitest run",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
@@ -40,6 +41,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
