@@ -1,0 +1,34 @@
+               
+               
+┌─────────────┐
+│ Scan Status │
+└─────────────┘
+  Scanning 84 files tracked by git with 7 Code rules:
+  Scanning 83 files with 7 ts rules.
+                  
+                  
+┌────────────────┐
+│ 1 Code Finding │
+└────────────────┘
+                         
+    src/utils/authSync.ts
+    ❯❱ semgrep.sc-almacenamiento-navegador
+          ❰❰ Blocking ❱❱
+          localStorage/sessionStorage es legible por cualquier JavaScript del mismo origen (XSS). La sesión
+          debe viajar en una cookie HttpOnly + Secure + SameSite.                                          
+                                                                                                           
+           99┆ window.localStorage.setItem(STORAGE_KEY, JSON.stringify(event));
+
+                
+                
+┌──────────────┐
+│ Scan Summary │
+└──────────────┘
+✅ Scan completed successfully.
+ • Findings: 1 (1 blocking)
+ • Rules run: 7
+ • Targets scanned: 83
+ • Parsed lines: ~100.0%
+ • Scan was limited to files tracked by git
+ • For a detailed list of skipped files and lines, run semgrep with the --verbose flag
+Ran 7 rules on 83 files: 1 finding.

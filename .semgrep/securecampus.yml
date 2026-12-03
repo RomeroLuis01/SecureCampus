@@ -1,0 +1,95 @@
+# Reglas Semgrep locales de SecureCampus (no requieren conexión a semgrep.dev).
+#
+# Uso (Docker, desde la raíz del repositorio):
+#   docker run --rm -v "${PWD}:/src" -w /src semgrep/semgrep semgrep scan \
+#     --config .semgrep/securecampus.yml --metrics=off --disable-version-check backend/src src
+# Verificar que cada regla detecta su caso vulnerable:
+#   docker run --rm -v "${PWD}:/src" -w /src semgrep/semgrep semgrep --test --metrics=off .semgrep
+#
+# Que no haya hallazgos NO prueba que el código sea seguro: solo que estos patrones no aparecen.
+# La autorización (rol, permiso, ámbito de carrera) se verifica con las pruebas unitarias y E2E.
+rules:
+  - id: sc-sql-interpolacion-variable
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      SQL construido con interpolación de "$X". Use parámetros ($1, $2, ...) para que el valor
+      nunca se mezcle con el texto de la consulta (inyección SQL).
+    metadata:
+      cwe: "CWE-89: SQL Injection"
+      owasp: "A03:2021 - Injection"
+    patterns:
+      - pattern-either:
+          - pattern: $OBJ.query(`...${$X}...`, ...)
+          - pattern: query(`...${$X}...`, ...)
+          - pattern: $OBJ.query<$T>(`...${$X}...`, ...)
+          - pattern: query<$T>(`...${$X}...`, ...)
+      # Se permiten constantes del propio código en MAYÚSCULAS (p. ej. fragmentos SELECT fijos o LIMIT).
+      - metavariable-regex:
+          metavariable: $X
+          regex: '^(?![A-Z][A-Z0-9_]*$)'
+
+  - id: sc-sql-delete-politica
+    languages: [typescript]
+    severity: WARNING
+    message: >-
+      DELETE en SQL de la aplicación. La BD revoca DELETE al rol securecampus_app (política del
+      proyecto): use UPDATE de estado o revocación con fecha para conservar el historial.
+    metadata:
+      cwe: "CWE-778: Insufficient Logging (pérdida de historial)"
+    pattern-regex: '(?i)\bDELETE\s+FROM\b'
+
+  - id: sc-react-html-crudo
+    languages: [typescript]
+    severity: ERROR
+    message: dangerouslySetInnerHTML inserta HTML sin escapar (XSS). Pinte el texto como texto.
+    metadata:
+      cwe: "CWE-79: Cross-site Scripting"
+      owasp: "A03:2021 - Injection"
+    pattern-regex: 'dangerouslySetInnerHTML'
+
+  - id: sc-almacenamiento-navegador
+    languages: [typescript]
+    severity: WARNING
+    message: >-
+      localStorage/sessionStorage es legible por cualquier JavaScript del mismo origen (XSS).
+      La sesión debe viajar en una cookie HttpOnly + Secure + SameSite.
+    metadata:
+      cwe: "CWE-922: Insecure Storage of Sensitive Information"
+    pattern-either:
+      - pattern: localStorage.setItem(...)
+      - pattern: sessionStorage.setItem(...)
+      - pattern: window.localStorage.setItem(...)
+      - pattern: window.sessionStorage.setItem(...)
+
+  - id: sc-eval
+    languages: [typescript]
+    severity: ERROR
+    message: eval / new Function ejecutan texto como código (inyección de código).
+    metadata:
+      cwe: "CWE-95: Eval Injection"
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+
+  - id: sc-cookie-sin-httponly
+    languages: [typescript]
+    severity: ERROR
+    message: Cookie sin httpOnly true; JavaScript del navegador podría leerla (robo de sesión por XSS).
+    metadata:
+      cwe: "CWE-1004: Sensitive Cookie Without 'HttpOnly' Flag"
+    # Solo revisa opciones escritas en la llamada. Si vienen de una función (p. ej.
+    # getSessionCookieOptions()), Semgrep no ve su contenido: esa función se revisa a mano.
+    patterns:
+      - pattern-either:
+          - pattern: '$RES.cookie($NAME, $VALUE, {...})'
+          - pattern: $RES.cookie($NAME, $VALUE)
+      - pattern-not: '$RES.cookie($NAME, $VALUE, {..., httpOnly: true, ...})'
+
+  - id: sc-password-en-frontend
+    languages: [typescript]
+    severity: ERROR
+    message: Contraseña escrita en el código; en el frontend queda visible en el bundle publicado y en el backend en el repositorio.
+    metadata:
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+    pattern-regex: '(?i)\b(password|contrasena|contraseña)\s*[:=]\s*[''"][^''"\s]{6,}[''"]'
