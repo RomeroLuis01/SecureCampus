@@ -1,0 +1,9 @@
+               
+               
+┌─────────────┐
+│ Scan Status │
+└─────────────┘
+  Scanning 1 file with 7 Code rules:
+  Scanning 1 file with 7 ts rules.
+7/7: ✓ All tests passed
+No tests for fixes found.

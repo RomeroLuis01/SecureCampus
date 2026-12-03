@@ -148,7 +148,29 @@ Grupo y alumno se bloquean con `FOR UPDATE`. Así, dos inscripciones al mismo ti
 - La semilla agrega a Andrés Luna, alumno INACTIVO de ISC sin cuenta de acceso. Sirve para probar el rechazo.
 - Para limpiar los datos `E2E-` de la BD local, el script usa `session_replication_role=replica`. Es necesario porque el historial de inscripciones es de solo inserción. Esto se usa únicamente para datos de prueba y en local.
 
+## Fase 6 — Pruebas y evidencia final
+Cubre el punto 4.D y el entregable "Pruebas y evidencia de demostración". El detalle completo está en [`EVIDENCIA.md`](EVIDENCIA.md).
+
+**Qué se agregó**
+- **`scripts/e2e/jefe-docencia.e2e.sh`:** una sola suite E2E para las fases 1–5. Sustituye a los scripts por fase, que no eran repetibles.
+  - Solo acepta una API en `localhost`; si se apunta a otra dirección, aborta. Tampoco corre con `NODE_ENV=production`.
+  - Las cookies se guardan en una carpeta temporal que se borra al terminar.
+  - Crea sus propios datos `E2E-` y los limpia; además restaura el teléfono del jefe y el cupo que modifica.
+  - Resultado: **144 OK, 0 fallas**. Dos corridas seguidas dan lo mismo y la BD queda idéntica.
+  - Prueba negativa: con una contraseña incorrecta, el script sale con código 1. Así se comprueba que de verdad detecta fallas.
+- **`.semgrep/securecampus.yml`:** 7 reglas SAST locales, con casos de prueba en `.semgrep/securecampus.ts` (**7/7**).
+- **`docs/jefe-docencia/evidencia/`:** salidas de la corrida final de E2E, Semgrep y `npm audit`.
+
+**Resultados**
+- Vitest: **29 archivos y 511/511 pruebas**; 190 son del módulo Jefe. `tsc` del backend y `npm run build` correctos.
+- Mutación: Fase 4 **18/18**; Fase 5 **20/20**.
+- Semgrep: 1 hallazgo, revisado como **falso positivo**. `authSync.ts` guarda en `localStorage` solo `{ type, timestamp }` para sincronizar el cierre de sesión entre pestañas; no guarda tokens.
+- `npm audit --omit=dev`: **6 vulnerabilidades reales (4 altas, 2 moderadas)**. La que aplica directamente es body-parser, por un DoS con cuerpos comprimidos. Se recomienda `npm audit fix` como decisión del equipo, porque cambia `package.json` y `package-lock.json`, que son compartidos.
+
+**Errores de configuración o entorno (no son hallazgos)**
+- Semgrep no pudo descargar reglas del registro por `CERTIFICATE_VERIFY_FAILED`. Se resolvió con reglas locales.
+- Vitest: "Worker exited unexpectedly" por falta de RAM libre (~1.5 GB de 12). Con `--maxWorkers=2` pasa 29/29, y cada archivo afectado también pasa al correrlo solo.
+
 ## Pendiente
-- Fase 6: pruebas y evidencia final.
 - Presentación: el contenido y los puntos solicitados se definirán después.
-- Semgrep sigue pendiente por un problema de SSL. Es un error de configuración, no un hallazgo de seguridad.
+- Decisión del equipo sobre `npm audit fix`.
