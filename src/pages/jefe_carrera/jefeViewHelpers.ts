@@ -4,6 +4,9 @@ import type {
   JefeResumen,
   JefeSolicitudEstado,
   JefeSolicitudDestino,
+  JefeGrupo,
+  JefeInscripcionEstado,
+  JefeAlumnoEstado,
 } from '../../services/academicClient'
 import type { BadgeVariant } from '../../components/Badge'
 
@@ -98,4 +101,94 @@ export function formatFechaHora(iso: string | null): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return '—'
   return d.toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+// --- Gestión académica (Fase 4) -----------------------------------------------
+
+/** Igual que GROUP_TRANSITIONS del servidor; aquí solo decide qué botones se muestran. */
+export const GRUPO_TRANSICIONES: Record<JefeGrupoEstado, JefeGrupoEstado[]> = {
+  PLANEADO: ['ABIERTO', 'CANCELADO'],
+  ABIERTO: ['CERRADO', 'CANCELADO'],
+  CERRADO: [],
+  CANCELADO: [],
+}
+
+export const DIA_OPCIONES = [
+  { value: 1, label: 'Lunes' },
+  { value: 2, label: 'Martes' },
+  { value: 3, label: 'Miércoles' },
+  { value: 4, label: 'Jueves' },
+  { value: 5, label: 'Viernes' },
+  { value: 6, label: 'Sábado' },
+]
+
+export function nombreDia(dia: number): string {
+  return DIAS[dia] ?? '?'
+}
+
+/** Minutos entre "HH:MM" y "HH:MM" (0 si el formato no es válido o el rango es negativo). */
+export function minutosEntre(inicio: string, fin: string): number {
+  const toMin = (h: string) => {
+    const m = /^(\d{2}):(\d{2})$/.exec(h)
+    return m ? Number(m[1]) * 60 + Number(m[2]) : NaN
+  }
+  const d = toMin(fin) - toMin(inicio)
+  return Number.isFinite(d) && d > 0 ? d : 0
+}
+
+/** Horas por semana de un conjunto de sesiones (redondeado a medias horas). */
+export function horasSemana(horarios: Array<{ horaInicio: string; horaFin: string }>): number {
+  const min = horarios.reduce((acc, h) => acc + minutosEntre(h.horaInicio, h.horaFin), 0)
+  return Math.round((min / 60) * 2) / 2
+}
+
+export interface CargaProfesor {
+  grupos: JefeGrupo[]
+  horas: number
+}
+
+/** Carga docente del periodo a partir de los grupos (no cancelados) con titular asignado. */
+export function cargaPorProfesor(grupos: JefeGrupo[]): Map<string, CargaProfesor> {
+  const mapa = new Map<string, CargaProfesor>()
+  for (const g of grupos) {
+    if (!g.profesor || g.estado === 'CANCELADO') continue
+    const c = mapa.get(g.profesor.profesorId) ?? { grupos: [], horas: 0 }
+    c.grupos.push(g)
+    c.horas += horasSemana(g.horarios)
+    mapa.set(g.profesor.profesorId, c)
+  }
+  return mapa
+}
+
+// --- Alumnos e inscripciones (Fase 5) -------------------------------------------
+
+export function inscripcionEstadoBadge(estado: JefeInscripcionEstado): BadgeVariant {
+  switch (estado) {
+    case 'INSCRITO':
+      return 'success'
+    case 'COMPLETADA':
+      return 'info'
+    case 'CANCELADA':
+    default:
+      return 'inactive'
+  }
+}
+
+export function alumnoEstadoBadge(estado: JefeAlumnoEstado): BadgeVariant {
+  switch (estado) {
+    case 'ACTIVO':
+      return 'success'
+    case 'EGRESADO':
+      return 'info'
+    case 'BAJA':
+      return 'danger'
+    case 'INACTIVO':
+    default:
+      return 'inactive'
+  }
+}
+
+/** Solo una inscripción INSCRITO se puede retirar (el servidor lo vuelve a validar). */
+export function puedeRetirarse(estado: JefeInscripcionEstado): boolean {
+  return estado === 'INSCRITO'
 }

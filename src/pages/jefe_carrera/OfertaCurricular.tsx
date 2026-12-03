@@ -1,701 +1,717 @@
-import React, { useState } from 'react'
-import {
-  Calendar,
-  Building,
-  CheckCircle,
-  PlusCircle,
-  Search,
-  CheckCheck,
-  Edit,
-  Clock,
-  Filter,
-} from 'lucide-react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertCircle, BookPlus, Calendar, CheckCircle, Clock, PlusCircle, RefreshCw, Search, Settings, UserMinus, UserPlus } from 'lucide-react'
 import { Card, Button, Badge, Modal, Input, Select, Table } from '../../components'
 import type { Column } from '../../components'
-import { mockCurricularGroups } from '../../services/mockData'
-import type { CurricularGroup } from '../../services/mockData'
+import { useAuth } from '../../context/AuthContext'
+import {
+  AuthApiError,
+  getJefeGrupos,
+  getJefeCatalogos,
+  getJefeProfesores,
+  getJefeGrupoDetalle,
+  crearJefeGrupo,
+  actualizarJefeGrupo,
+  asignarJefeProfesor,
+  revocarJefeAsignacion,
+  agregarJefeSesion,
+  editarJefeSesion,
+  crearJefeMateria,
+  getJefeInscripcionesGrupo,
+  type JefeInscripcionesGrupo,
+  type JefeGrupo,
+  type JefeGrupoEstado,
+  type JefeCatalogos,
+  type JefeProfesor,
+  type JefeGrupoDetalle,
+  type JefePeriodo,
+} from '../../services'
+import {
+  grupoEstadoBadge,
+  formatHorarios,
+  formatAulas,
+  ocupacionPct,
+  GRUPO_TRANSICIONES,
+  DIA_OPCIONES,
+  nombreDia,
+  formatFechaHora,
+  inscripcionEstadoBadge,
+} from './jefeViewHelpers'
+
+/**
+ * Oferta curricular y horarios del Jefe de Carrera (Fase 4).
+ *
+ * La página solo presenta datos y acciones; todas las reglas (ámbito de carrera, choques de
+ * aula/grupo/profesor, cupo >= inscritos, transiciones de estado, periodo abierto) las valida el
+ * servidor y aquí se muestran sus mensajes reales (400/403/404/409).
+ */
+
+type UiError = { message: string; statusCode?: number } | null
+
+function toUiError(err: unknown, fallback: string): NonNullable<UiError> {
+  if (err instanceof AuthApiError) return { message: err.message, statusCode: err.status }
+  return { message: err instanceof Error ? err.message : fallback }
+}
+
+const ErrorLine: React.FC<{ error: NonNullable<UiError> }> = ({ error }) => (
+  <p role="alert" className="text-xs text-red-700 flex items-center gap-1">
+    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+    {error.message}
+    {error.statusCode ? <span className="font-mono">({error.statusCode})</span> : null}
+  </p>
+)
+
+const ESTADO_ACCION: Record<JefeGrupoEstado, string> = {
+  PLANEADO: 'Volver a planeado',
+  ABIERTO: 'Abrir grupo',
+  CERRADO: 'Cerrar grupo',
+  CANCELADO: 'Cancelar grupo',
+}
+
+const periodoEditable = (estado: string) => estado === 'PLANEADO' || estado === 'ACTIVO'
+
+const emptySesion = { diaSemana: 1, horaInicio: '07:00', horaFin: '09:00', aula: '' }
 
 export const CurricularOfferView: React.FC = () => {
-  const [groups, setGroups] = useState<CurricularGroup[]>(mockCurricularGroups)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [selectedSemestre, setSelectedSemestre] = useState<string>('ALL')
-  const [selectedTurno, setSelectedTurno] = useState<string>('ALL')
-  const [toastMessage, setToastMessage] = useState<{ title: string; detail: string } | null>(null)
+  const { user, status } = useAuth()
 
-  // Drawer / Quick Action state
-  const [focusedGroup, setFocusedGroup] = useState<CurricularGroup | null>(groups[0])
-  const [isEditCapacityModalOpen, setIsEditCapacityModalOpen] = useState(false)
-  const [tempCapacity, setTempCapacity] = useState<number>(30)
-  const [tempAula, setTempAula] = useState<string>('')
+  // Catálogos y listado
+  const [catalogos, setCatalogos] = useState<JefeCatalogos | null>(null)
+  const [profesores, setProfesores] = useState<JefeProfesor[]>([])
+  const [periodoId, setPeriodoId] = useState<string>('')
+  const [periodo, setPeriodo] = useState<JefePeriodo | null>(null)
+  const [grupos, setGrupos] = useState<JefeGrupo[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState<UiError>(null)
+  const [busqueda, setBusqueda] = useState('')
+  const [toast, setToast] = useState<string | null>(null)
+  const seq = useRef(0)
 
-  // Create Group Modal
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
-  const [newGroup, setNewGroup] = useState({
-    claveMateria: '',
-    nombreMateria: '',
-    codigoGrupo: '',
-    semestre: 6,
-    turno: 'MATUTINO' as 'MATUTINO' | 'VESPERTINO',
-    docenteTitular: '',
-    aula: '',
-    edificio: 'Edificio Tecnologías',
-    horario: '07:00 - 09:00',
-    dias: 'Lun, Mié',
-    capacidadMaxima: 30,
-    numeroParciales: 3,
-  })
+  // Modales de alta
+  const [grupoModal, setGrupoModal] = useState(false)
+  const [nuevoGrupo, setNuevoGrupo] = useState({ carreraMateriaId: '', periodoAcademicoId: '', claveGrupo: '', cupoMaximo: '30', numeroParciales: '3' })
+  const [materiaModal, setMateriaModal] = useState(false)
+  const [nuevaMateria, setNuevaMateria] = useState({ codigo: '', nombre: '', creditos: '5', semestre: '', esObligatoria: true })
+  const [formError, setFormError] = useState<UiError>(null)
+  const [isSaving, setIsSaving] = useState(false)
 
-  const showToast = (title: string, detail: string) => {
-    setToastMessage({ title, detail })
-    setTimeout(() => setToastMessage(null), 4500)
+  // Panel de gestión de un grupo
+  const [detalle, setDetalle] = useState<JefeGrupoDetalle | null>(null)
+  const [detalleOpen, setDetalleOpen] = useState(false)
+  const [detalleError, setDetalleError] = useState<UiError>(null)
+  const [accionError, setAccionError] = useState<UiError>(null)
+  const [config, setConfig] = useState({ cupoMaximo: '', numeroParciales: '' })
+  const [profesorSel, setProfesorSel] = useState('')
+  const [confirmar, setConfirmar] = useState<string | null>(null)
+  const [sesionForm, setSesionForm] = useState(emptySesion)
+  const [editandoSesion, setEditandoSesion] = useState<string | null>(null)
+  const [inscritos, setInscritos] = useState<JefeInscripcionesGrupo | null>(null)
+
+  const notify = (msg: string) => {
+    setToast(msg)
+    setTimeout(() => setToast(null), 4000)
   }
 
-  const validateRoomConflicts = () => {
-    showToast(
-      'Auditoría Espacial en Tiempo Real Concluida',
-      'Restricción ex_sesiones_aula_sin_traslape: 0 colisiones en los 16 salones y 4 laboratorios activos del campus.',
-    )
+  const loadGrupos = useCallback(async (pid: string) => {
+    const n = ++seq.current
+    setIsLoading(true)
+    setLoadError(null)
+    try {
+      const data = await getJefeGrupos(pid || undefined)
+      if (n !== seq.current) return
+      setGrupos(data.grupos)
+      setPeriodo(data.periodo)
+      if (!pid && data.periodo) setPeriodoId(data.periodo.periodoAcademicoId)
+    } catch (err) {
+      if (n === seq.current) setLoadError(toUiError(err, 'Error de conexión al consultar los grupos.'))
+    } finally {
+      if (n === seq.current) setIsLoading(false)
+    }
+  }, [])
+
+  const loadCatalogos = useCallback(async () => {
+    try {
+      const [cat, profs] = await Promise.all([getJefeCatalogos(), getJefeProfesores()])
+      setCatalogos(cat)
+      setProfesores(profs)
+    } catch (err) {
+      setLoadError(toUiError(err, 'Error de conexión al consultar los catálogos.'))
+    }
+  }, [])
+
+  useEffect(() => {
+    if (status === 'authenticated' && user) {
+      loadCatalogos()
+      loadGrupos('')
+    }
+  }, [status, user, loadCatalogos, loadGrupos])
+
+  const cambiarPeriodo = (pid: string) => {
+    setPeriodoId(pid)
+    loadGrupos(pid)
   }
 
-  const handleCreateGroup = (e: React.FormEvent) => {
-    e.preventDefault()
-    const numParciales = Number(newGroup.numeroParciales)
-    if (!Number.isInteger(numParciales) || numParciales < 1 || numParciales > 6) {
-      showToast(
-        'Validación de Apertura Fallida',
-        'El número de parciales es obligatorio y debe ser un entero positivo entre 1 y 6.',
-      )
+  // ---- Panel de gestión -------------------------------------------------------
+  const aplicarDetalle = (d: JefeGrupoDetalle) => {
+    setDetalle(d)
+    setConfig({ cupoMaximo: d.cupoMaximo === null ? '' : String(d.cupoMaximo), numeroParciales: String(d.numeroParciales) })
+  }
+
+  const abrirGrupo = async (grupoId: string) => {
+    setDetalleOpen(true)
+    setDetalle(null)
+    setDetalleError(null)
+    setAccionError(null)
+    setConfirmar(null)
+    setEditandoSesion(null)
+    setSesionForm(emptySesion)
+    setProfesorSel('')
+    setInscritos(null)
+    try {
+      aplicarDetalle(await getJefeGrupoDetalle(grupoId))
+    } catch (err) {
+      setDetalleError(toUiError(err, 'Error de conexión al consultar el grupo.'))
       return
     }
+    // Lista de inscritos (solo consulta; inscribir/retirar se hace en "Alumnos e inscripciones").
+    getJefeInscripcionesGrupo(grupoId).then(setInscritos).catch(() => setInscritos(null))
+  }
 
-    const grp: CurricularGroup = {
-      id: `grp-${Date.now()}`,
-      claveMateria: newGroup.claveMateria || 'CS-605',
-      nombreMateria: newGroup.nombreMateria,
-      codigoGrupo: newGroup.codigoGrupo || '6CV3',
-      semestre: Number(newGroup.semestre),
-      turno: newGroup.turno,
-      docenteTitular: newGroup.docenteTitular || 'Dr. Antonio Méndez',
-      docenteNomina: 'DOC-8821',
-      aula: newGroup.aula || 'Lab Cómputo 3',
-      edificio: newGroup.edificio,
-      tipoEspacio: 'LABORATORIO_ESPECIALIZADO',
-      horario: newGroup.horario,
-      dias: newGroup.dias,
-      inscritos: 0,
-      capacidadMaxima: Number(newGroup.capacidadMaxima),
-      numeroParciales: numParciales,
-      sobrecuposEmitidos: 0,
-      estado: 'ABIERTO',
+  /** Ejecuta una acción del panel, muestra el error real o refresca panel + listado. */
+  const ejecutar = async (accion: () => Promise<JefeGrupoDetalle | unknown>, okMsg: string) => {
+    if (!detalle) return
+    setIsSaving(true)
+    setAccionError(null)
+    try {
+      const r = await accion()
+      const d = r && typeof r === 'object' && 'sesiones' in (r as object) ? (r as JefeGrupoDetalle) : await getJefeGrupoDetalle(detalle.grupoId)
+      aplicarDetalle(d)
+      setConfirmar(null)
+      setEditandoSesion(null)
+      setSesionForm(emptySesion)
+      setProfesorSel('')
+      notify(okMsg)
+      loadGrupos(periodoId)
+    } catch (err) {
+      setAccionError(toUiError(err, 'Error de conexión.'))
+    } finally {
+      setIsSaving(false)
     }
-    setGroups([grp, ...groups])
-    setFocusedGroup(grp)
-    setIsCreateModalOpen(false)
-    showToast(
-      'Grupo Aperturado Exitosamente',
-      `Sección ${grp.codigoGrupo} (${grp.claveMateria}) aperturada con ${grp.numeroParciales} parciales configurados en ${grp.aula}.`,
-    )
   }
 
-  const handleUpdateGroupParam = (e: React.FormEvent) => {
+  const guardarConfig = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!focusedGroup) return
-    setGroups(
-      groups.map((g) =>
-        g.id === focusedGroup.id
-          ? { ...g, capacidadMaxima: tempCapacity, aula: tempAula || g.aula }
-          : g,
-      ),
-    )
-    setFocusedGroup((prev) => (prev ? { ...prev, capacidadMaxima: tempCapacity, aula: tempAula || prev.aula } : null))
-    setIsEditCapacityModalOpen(false)
-    showToast(
-      'Parámetros Actualizados',
-      `Cupo máximo de ${focusedGroup.codigoGrupo} reconfigurado a ${tempCapacity} alumnos.`,
-    )
+    if (!detalle) return
+    const cambios: { cupoMaximo?: number | null; numeroParciales?: number } = {}
+    const cupo = config.cupoMaximo.trim() === '' ? null : Number(config.cupoMaximo)
+    if (cupo !== detalle.cupoMaximo) cambios.cupoMaximo = cupo
+    const parciales = Number(config.numeroParciales)
+    if (parciales !== detalle.numeroParciales) cambios.numeroParciales = parciales
+    if (Object.keys(cambios).length === 0) {
+      setAccionError({ message: 'No hay cambios que guardar.' })
+      return
+    }
+    ejecutar(() => actualizarJefeGrupo(detalle.grupoId, cambios), `Grupo ${detalle.claveGrupo} actualizado`)
   }
 
-  const filteredGroups = groups.filter((g) => {
-    const matchesSearch =
-      g.nombreMateria.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      g.claveMateria.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      g.codigoGrupo.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      g.docenteTitular.toLowerCase().includes(searchQuery.toLowerCase())
-    const matchesSem =
-      selectedSemestre === 'ALL' || g.semestre === Number(selectedSemestre)
-    const matchesTurno =
-      selectedTurno === 'ALL' || g.turno === selectedTurno
-    return matchesSearch && matchesSem && matchesTurno
-  })
+  const guardarSesion = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!detalle) return
+    const payload = {
+      diaSemana: Number(sesionForm.diaSemana),
+      horaInicio: sesionForm.horaInicio,
+      horaFin: sesionForm.horaFin,
+      aula: sesionForm.aula.trim() === '' ? null : sesionForm.aula,
+    }
+    if (editandoSesion) {
+      ejecutar(() => editarJefeSesion(detalle.grupoId, editandoSesion, payload), 'Sesión actualizada')
+    } else {
+      ejecutar(() => agregarJefeSesion(detalle.grupoId, payload), 'Sesión agregada')
+    }
+  }
 
-  const groupColumns: Column<CurricularGroup>[] = [
+  // ---- Altas --------------------------------------------------------------------
+  const abrirNuevoGrupo = () => {
+    setFormError(null)
+    const pAbierto = catalogos?.periodos.find((p) => p.periodoAcademicoId === periodoId && periodoEditable(p.estado))
+    setNuevoGrupo({
+      carreraMateriaId: '',
+      periodoAcademicoId: pAbierto?.periodoAcademicoId ?? '',
+      claveGrupo: '',
+      cupoMaximo: '30',
+      numeroParciales: '3',
+    })
+    setGrupoModal(true)
+  }
+
+  const crearGrupo = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setIsSaving(true)
+    setFormError(null)
+    try {
+      const g = await crearJefeGrupo({
+        carreraMateriaId: nuevoGrupo.carreraMateriaId,
+        periodoAcademicoId: nuevoGrupo.periodoAcademicoId,
+        claveGrupo: nuevoGrupo.claveGrupo.trim(),
+        cupoMaximo: nuevoGrupo.cupoMaximo.trim() === '' ? null : Number(nuevoGrupo.cupoMaximo),
+        numeroParciales: Number(nuevoGrupo.numeroParciales),
+      })
+      setGrupoModal(false)
+      notify(`Grupo ${g.claveGrupo} creado`)
+      cambiarPeriodo(nuevoGrupo.periodoAcademicoId)
+    } catch (err) {
+      setFormError(toUiError(err, 'Error de conexión al crear el grupo.'))
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const crearMateria = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setIsSaving(true)
+    setFormError(null)
+    try {
+      const m = await crearJefeMateria({
+        codigo: nuevaMateria.codigo.trim(),
+        nombre: nuevaMateria.nombre.trim(),
+        creditos: Number(nuevaMateria.creditos),
+        semestre: nuevaMateria.semestre.trim() === '' ? null : Number(nuevaMateria.semestre),
+        esObligatoria: nuevaMateria.esObligatoria,
+      })
+      setMateriaModal(false)
+      notify(`Materia ${m.codigo} agregada al plan de ${m.carreraCodigo}`)
+      loadCatalogos()
+    } catch (err) {
+      setFormError(toUiError(err, 'Error de conexión al dar de alta la materia.'))
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  // ---- Vista --------------------------------------------------------------------
+  const termino = busqueda.trim().toLowerCase()
+  const filtrados = termino
+    ? grupos.filter(
+        (g) =>
+          g.claveGrupo.toLowerCase().includes(termino) ||
+          g.materia.nombre.toLowerCase().includes(termino) ||
+          g.materia.codigo.toLowerCase().includes(termino) ||
+          (g.profesor?.nombreCompleto ?? '').toLowerCase().includes(termino)
+      )
+    : grupos
+
+  const sinProfesor = grupos.filter((g) => !g.profesor && g.estado !== 'CANCELADO').length
+  const sinHorario = grupos.filter((g) => g.horarios.length === 0 && g.estado !== 'CANCELADO').length
+
+  const columns: Column<JefeGrupo>[] = [
     {
       key: 'clave',
-      title: 'Clave',
-      render: (grp) => <span className="font-mono font-bold text-xs text-primary">{grp.claveMateria}</span>,
-    },
-    {
-      key: 'asignatura',
-      title: 'Asignatura & Grupo',
-      render: (grp) => (
-        <div className="space-y-0.5">
-          <strong className="text-xs text-secondary block">{grp.nombreMateria}</strong>
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[10px] font-bold text-primary bg-primary/10 px-1 rounded">
-              Grupo: {grp.codigoGrupo}
-            </span>
-            <span className="text-[10px] text-secondary-slate">Sem {grp.semestre} • {grp.turno} • {grp.numeroParciales} Parciales</span>
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: 'parciales',
-      title: 'Parciales',
-      align: 'center',
-      render: (grp) => (
-        <span className="font-mono text-xs font-bold text-primary bg-primary/5 px-2 py-0.5 rounded border border-primary/20">
-          {grp.numeroParciales} P
-        </span>
-      ),
-    },
-    {
-      key: 'docente',
-      title: 'Docente Titular',
-      render: (grp) => (
+      title: 'Grupo',
+      render: (g) => (
         <div className="text-xs">
-          <span className="font-medium text-secondary block">{grp.docenteTitular}</span>
-          <span className="font-mono text-[10px] text-secondary-slate">{grp.docenteNomina}</span>
+          <span className="font-mono font-bold text-primary block">{g.claveGrupo}</span>
+          <span className="text-[10px] text-secondary-slate">Sem. {g.materia.semestre ?? '—'}</span>
         </div>
       ),
     },
     {
-      key: 'aula',
-      title: 'Espacio / Aula',
-      render: (grp) => (
+      key: 'materia',
+      title: 'Materia',
+      render: (g) => (
         <div className="text-xs">
-          <strong className="text-secondary block">{grp.aula}</strong>
-          <span className="text-[10px] text-secondary-slate">{grp.edificio}</span>
+          <span className="font-semibold text-secondary block">{g.materia.nombre}</span>
+          <span className="font-mono text-[10px] text-secondary-slate">{g.materia.codigo}</span>
         </div>
       ),
+    },
+    {
+      key: 'profesor',
+      title: 'Profesor titular',
+      render: (g) =>
+        g.profesor ? (
+          <span className="text-xs text-secondary">{g.profesor.nombreCompleto}</span>
+        ) : (
+          <Badge variant="warning" className="text-[10px]">Sin asignar</Badge>
+        ),
     },
     {
       key: 'horario',
-      title: 'Horario',
-      render: (grp) => (
-        <div className="font-mono text-xs text-secondary-slate">
-          <span className="font-semibold text-secondary block">{grp.dias}</span>
-          <span>{grp.horario}</span>
+      title: 'Horario / Aula',
+      render: (g) => (
+        <div className="text-xs">
+          <span className="text-secondary block">{formatHorarios(g.horarios)}</span>
+          <span className="text-[10px] text-secondary-slate">{formatAulas(g.horarios)}</span>
         </div>
       ),
     },
     {
       key: 'ocupacion',
       title: 'Ocupación',
-      render: (grp) => (
-        <div className="text-xs">
-          <span className="font-bold text-secondary font-mono">{grp.inscritos} / {grp.capacidadMaxima}</span>
-          {grp.sobrecuposEmitidos > 0 && (
-            <span className="text-[10px] text-amber-700 block font-semibold">+{grp.sobrecuposEmitidos} sobrecupo</span>
-          )}
-        </div>
-      ),
+      isNumeric: true,
+      render: (g) => {
+        const pct = ocupacionPct(g.inscritos, g.cupoMaximo)
+        return (
+          <div className="text-xs font-mono">
+            <span className="font-bold text-secondary">
+              {g.inscritos} / {g.cupoMaximo ?? '∞'}
+            </span>
+            {pct !== null && <span className="text-[10px] text-secondary-slate block">{pct}%</span>}
+          </div>
+        )
+      },
     },
     {
       key: 'estado',
       title: 'Estado',
-      render: (grp) => (
-        <Badge variant={grp.estado === 'ABIERTO' ? 'success' : 'inactive'} className="text-[10px]">
-          {grp.estado}
+      render: (g) => (
+        <Badge variant={grupoEstadoBadge(g.estado)} className="text-[10px]">
+          {g.estado}
         </Badge>
       ),
     },
     {
-      key: 'seleccion',
-      title: 'Selección',
-      render: (grp) => (
+      key: 'acciones',
+      title: '',
+      align: 'right',
+      render: (g) => (
         <Button
-          variant={focusedGroup?.id === grp.id ? 'primary' : 'ghost'}
+          variant="secondary"
           size="sm"
-          onClick={() => setFocusedGroup(grp)}
+          leftIcon={<Settings className="w-3.5 h-3.5" />}
+          onClick={() => abrirGrupo(g.grupoId)}
+          aria-label={`Gestionar grupo ${g.claveGrupo}`}
         >
-          {focusedGroup?.id === grp.id ? 'Activo' : 'Ver'}
+          Gestionar
         </Button>
       ),
     },
   ]
 
+  const editable =
+    !!detalle && detalle.estado !== 'CERRADO' && detalle.estado !== 'CANCELADO' && periodoEditable(detalle.periodo.estado)
+  const periodosAbiertos = (catalogos?.periodos ?? []).filter((p) => periodoEditable(p.estado))
+  const materiasActivas = (catalogos?.materias ?? []).filter((m) => m.estado === 'ACTIVA')
+  const profesoresActivos = profesores.filter((p) => p.estado === 'ACTIVO')
+
   return (
-    <div className="space-y-6">
-      {/* Toast Notifier */}
-      {toastMessage && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-4 rounded-lg flex items-start gap-3 shadow-md animate-fade-in text-sm">
-          <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-          <div>
-            <strong className="block font-bold">{toastMessage.title}</strong>
-            <span className="text-xs text-emerald-700">{toastMessage.detail}</span>
+    <div className="space-y-6 font-sans" data-testid="jefe-oferta">
+      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-secondary flex items-center gap-2">
+            <Calendar className="w-5 h-5 text-primary" />
+            Oferta curricular y horarios
+          </h1>
+          <p className="text-xs text-secondary-slate mt-1">
+            {periodo ? `${periodo.nombre} (${periodo.estado})` : 'Sin periodo seleccionado'} · {grupos.length} grupos ·{' '}
+            <span className={sinProfesor ? 'text-academic-warning-text font-semibold' : ''}>{sinProfesor} sin profesor</span> ·{' '}
+            <span className={sinHorario ? 'text-academic-warning-text font-semibold' : ''}>{sinHorario} sin horario</span>
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2 items-end">
+          <div className="w-48">
+            <Select
+              label="Periodo"
+              value={periodoId}
+              onChange={(e) => cambiarPeriodo(e.target.value)}
+              options={(catalogos?.periodos ?? []).map((p) => ({ value: p.periodoAcademicoId, label: `${p.codigo} · ${p.estado}` }))}
+            />
           </div>
+          <Button variant="secondary" size="sm" leftIcon={<BookPlus className="w-3.5 h-3.5" />} onClick={() => { setFormError(null); setNuevaMateria({ codigo: '', nombre: '', creditos: '5', semestre: '', esObligatoria: true }); setMateriaModal(true) }}>
+            Nueva materia
+          </Button>
+          <Button variant="primary" size="sm" leftIcon={<PlusCircle className="w-3.5 h-3.5" />} onClick={abrirNuevoGrupo}>
+            Nuevo grupo
+          </Button>
+        </div>
+      </div>
+
+      {toast && (
+        <div role="status" className="p-3 rounded border border-green-200 bg-green-50 text-green-800 text-xs flex items-center gap-2">
+          <CheckCircle className="w-4 h-4" />
+          {toast}
         </div>
       )}
 
-      {/* Breadcrumb & Main Viewport Header */}
-      <div className="space-y-2">
-        <nav className="flex items-center gap-2 text-xs text-secondary-slate">
-          <span>Portal Jefatura</span>
-          <span>/</span>
-          <span>Oferta Académica</span>
-          <span>/</span>
-          <span className="text-primary font-semibold">Oferta Curricular y Horarios</span>
-        </nav>
-
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-surface-lowest p-6 rounded-lg border border-border shadow-sm">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold text-secondary tracking-tight">
-                Oferta Curricular y Programación de Horarios
-              </h1>
-              <Badge variant="info" className="text-xs uppercase font-bold">
-                CICLO 2026-B AGO-DIC
-              </Badge>
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
-                ESTADO: PUBLICADO
-              </span>
-            </div>
-            <p className="text-xs text-secondary-slate max-w-4xl">
-              Planificación técnica por asignación de bloques espaciales y cuerpos colegiados para Ingeniería en Sistemas Computacionales. Modelo curricular <strong className="font-mono text-secondary">ISC-2020-RET</strong>.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-            <Button
-              variant="secondary"
-              size="md"
-              leftIcon={<CheckCheck className="w-4 h-4 shrink-0 text-emerald-600" />}
-              onClick={validateRoomConflicts}
-            >
-              Validar Conflicto de Aulas
-            </Button>
-            <Button
-              variant="primary"
-              size="md"
-              leftIcon={<PlusCircle className="w-4 h-4 shrink-0" />}
-              onClick={() => setIsCreateModalOpen(true)}
-            >
-              Crear Nuevo Grupo
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* Bento Grid: 4 Métricas de Planificación */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* KPI 1: Grupos Programados */}
-        <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">
-              Grupos Programados
-            </span>
-            <div className="p-1.5 bg-blue-50 text-primary rounded">
-              <Calendar className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="my-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-secondary font-mono">{groups.length}</span>
-              <span className="text-xs text-secondary-slate">secciones</span>
-            </div>
-            <div className="w-full bg-surface-canvas rounded-full h-1.5 overflow-hidden mt-2 border border-border-subtle">
-              <div className="bg-primary h-full rounded-full" style={{ width: '92%' }}></div>
-            </div>
-          </div>
-          <span className="text-[11px] text-secondary-slate">Plan ISC-2020-RET Activo</span>
-        </Card>
-
-        {/* KPI 2: Aulas Asignadas */}
-        <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">
-              Espacios & Aulas
-            </span>
-            <div className="p-1.5 bg-blue-50 text-primary rounded">
-              <Building className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="my-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-primary font-mono">20</span>
-              <span className="text-xs text-secondary-slate">espacios</span>
-            </div>
-            <div className="w-full bg-surface-canvas rounded-full h-1.5 overflow-hidden mt-2 border border-border-subtle">
-              <div className="bg-emerald-600 h-full rounded-full" style={{ width: '100%' }}></div>
-            </div>
-          </div>
-          <span className="text-[11px] text-emerald-700 font-semibold">16 aulas • 4 labs especializados</span>
-        </Card>
-
-        {/* KPI 3: Carga Ofertada */}
-        <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">
-              Carga Semanal Aula
-            </span>
-            <div className="p-1.5 bg-blue-50 text-primary rounded">
-              <Clock className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="my-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-secondary font-mono">384</span>
-              <span className="text-xs text-secondary-slate">hrs / semana</span>
-            </div>
-            <div className="w-full bg-surface-canvas rounded-full h-1.5 overflow-hidden mt-2 border border-border-subtle">
-              <div className="bg-secondary h-full rounded-full" style={{ width: '88%' }}></div>
-            </div>
-          </div>
-          <span className="text-[11px] text-secondary-slate">Promedio 19.2 hrs por aula</span>
-        </Card>
-
-        {/* KPI 4: Colisiones Espaciales */}
-        <Card className="p-4 border border-border shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-secondary-slate uppercase tracking-wider">
-              Traslape Espacial
-            </span>
-            <div className="p-1.5 bg-emerald-50 text-emerald-700 rounded">
-              <CheckCircle className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="my-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-emerald-700 font-mono">0</span>
-              <span className="text-xs text-secondary-slate">colisiones</span>
-            </div>
-            <div className="w-full bg-surface-canvas rounded-full h-1.5 overflow-hidden mt-2 border border-border-subtle">
-              <div className="bg-emerald-600 h-full rounded-full" style={{ width: '100%' }}></div>
-            </div>
-          </div>
-          <span className="text-[11px] text-emerald-700 font-semibold">100% de horarios sin conflicto</span>
-        </Card>
-      </div>
-
-      {/* Grilla: Tabla de Programación + Panel de Acción Rápida */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        {/* Tabla (3 Columnas) */}
-        <div className="lg:col-span-3 space-y-4">
-          <Card className="border border-border shadow-sm">
-            {/* Barra de Filtros */}
-            <div className="p-4 border-b border-border-subtle flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Filter className="w-4 h-4 text-primary" />
-                <h2 className="text-sm font-bold text-secondary">
-                  Catálogo de Secciones Curriculares ({filteredGroups.length} grupos)
-                </h2>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={selectedSemestre}
-                  onChange={(e) => setSelectedSemestre(e.target.value)}
-                  className="text-xs bg-surface-canvas border border-border rounded px-2.5 py-1.5 text-secondary focus:outline-none focus:ring-1 focus:ring-primary"
-                >
-                  <option value="ALL">Todos los semestres</option>
-                  <option value="5">5° Semestre</option>
-                  <option value="6">6° Semestre</option>
-                  <option value="7">7° Semestre</option>
-                </select>
-
-                <select
-                  value={selectedTurno}
-                  onChange={(e) => setSelectedTurno(e.target.value)}
-                  className="text-xs bg-surface-canvas border border-border rounded px-2.5 py-1.5 text-secondary focus:outline-none focus:ring-1 focus:ring-primary"
-                >
-                  <option value="ALL">Todos los turnos</option>
-                  <option value="MATUTINO">Matutino</option>
-                  <option value="VESPERTINO">Vespertino</option>
-                </select>
-
-                <div className="relative flex items-center">
-                  <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary-slate pointer-events-none shrink-0" />
-                  <input
-                    type="text"
-                    placeholder="Buscar materia o docente..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-8 pr-3 py-1.5 text-xs bg-surface-canvas border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary w-52"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <Table
-              columns={groupColumns}
-              data={filteredGroups}
-              rowKey={(g) => g.id}
+      <Card className="border border-border shadow-sm">
+        <div className="p-4 border-b border-border flex justify-between items-center gap-3">
+          <h2 className="text-sm font-bold text-secondary">Grupos de su carrera</h2>
+          <div className="relative w-full md:w-72">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary-slate" />
+            <input
+              type="search"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              placeholder="Buscar grupo, materia o profesor"
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
+              aria-label="Buscar grupos"
             />
-          </Card>
+          </div>
         </div>
-
-        {/* Panel Lateral: Acciones Rápidas del Grupo Seleccionado (1 Columna) */}
-        <div className="lg:col-span-1 space-y-4">
-          <Card className="border border-border shadow-sm p-5 space-y-4 sticky top-20">
-            <div className="flex items-center justify-between pb-3 border-b border-border-subtle">
-              <span className="text-xs font-bold text-secondary-slate uppercase tracking-wider">
-                Ficha de Grupo Seleccionado
-              </span>
-              <span className="font-mono font-bold text-xs text-primary px-2 py-0.5 bg-blue-50 border border-blue-200 rounded">
-                {focusedGroup?.codigoGrupo}
-              </span>
-            </div>
-
-            {focusedGroup ? (
-              <div className="space-y-4 text-xs">
-                <div>
-                  <span className="text-secondary-slate block text-[11px]">Asignatura:</span>
-                  <strong className="text-secondary text-sm block leading-tight">{focusedGroup.nombreMateria}</strong>
-                  <span className="font-mono text-primary font-bold">{focusedGroup.claveMateria}</span>
-                </div>
-
-                <div className="p-3 bg-surface-canvas rounded border border-border-subtle space-y-2">
-                  <div>
-                    <span className="text-secondary-slate block text-[11px]">Docente Asignado:</span>
-                    <strong className="text-secondary block">{focusedGroup.docenteTitular}</strong>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 pt-1 border-t border-border-subtle">
-                    <div>
-                      <span className="text-secondary-slate block text-[10px]">Aula:</span>
-                      <strong className="text-secondary">{focusedGroup.aula}</strong>
-                    </div>
-                    <div>
-                      <span className="text-secondary-slate block text-[10px]">Horario:</span>
-                      <strong className="text-secondary">{focusedGroup.horario}</strong>
-                    </div>
-                    <div>
-                      <span className="text-secondary-slate block text-[10px]">Parciales:</span>
-                      <strong className="text-primary font-mono font-bold">{focusedGroup.numeroParciales} P</strong>
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="text-secondary-slate">Ocupación Actual:</span>
-                    <strong className="font-mono text-secondary">
-                      {focusedGroup.inscritos} de {focusedGroup.capacidadMaxima} ({Math.round((focusedGroup.inscritos / focusedGroup.capacidadMaxima) * 100)}%)
-                    </strong>
-                  </div>
-                  <div className="w-full bg-surface-canvas rounded-full h-2 overflow-hidden border border-border-subtle">
-                    <div
-                      className={`h-full rounded-full ${
-                        focusedGroup.inscritos >= focusedGroup.capacidadMaxima ? 'bg-amber-600' : 'bg-primary'
-                      }`}
-                      style={{ width: `${Math.min(100, (focusedGroup.inscritos / focusedGroup.capacidadMaxima) * 100)}%` }}
-                    ></div>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-border-subtle space-y-2">
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    leftIcon={<Edit className="w-3.5 h-3.5 shrink-0" />}
-                    className="w-full justify-center"
-                    onClick={() => {
-                      setTempCapacity(focusedGroup.capacidadMaxima)
-                      setTempAula(focusedGroup.aula)
-                      setIsEditCapacityModalOpen(true)
-                    }}
-                  >
-                    Modificar Capacidad / Aula
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="md"
-                    leftIcon={<CheckCircle className="w-3.5 h-3.5 shrink-0 text-emerald-600" />}
-                    className="w-full justify-center"
-                    onClick={() =>
-                      showToast(
-                        'Horario Verificado',
-                        `Sin traslape en ${focusedGroup.aula} para el grupo ${focusedGroup.codigoGrupo}.`,
-                      )
-                    }
-                  >
-                    Verificar Disponibilidad
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <p className="text-xs text-secondary-slate text-center py-6">
-                Selecciona un grupo en la tabla para ver y editar sus parámetros espaciales.
-              </p>
-            )}
-          </Card>
-        </div>
-      </div>
-
-      {/* Modal: Crear Nuevo Grupo */}
-      <Modal
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        title="Crear Nueva Sección de Grupo en Oferta Curricular"
-      >
-        <form onSubmit={handleCreateGroup} className="space-y-4">
-          <Input
-            label="Nombre de la Asignatura"
-            placeholder="Ej. Ciberseguridad Ofensiva y Defensa Activa"
-            value={newGroup.nombreMateria}
-            onChange={(e) => setNewGroup({ ...newGroup, nombreMateria: e.target.value })}
-            required
+        {loadError ? (
+          <div className="p-4 flex items-center justify-between gap-3">
+            <ErrorLine error={loadError} />
+            <Button variant="secondary" size="sm" leftIcon={<RefreshCw className="w-3.5 h-3.5" />} onClick={() => { loadCatalogos(); loadGrupos(periodoId) }}>
+              Reintentar
+            </Button>
+          </div>
+        ) : (
+          <Table
+            columns={columns}
+            data={filtrados}
+            isLoading={isLoading}
+            rowKey={(g) => g.grupoId}
+            emptyMessage="No hay grupos de su carrera en este periodo."
           />
+        )}
+      </Card>
 
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Clave de Materia"
-              placeholder="CS-605"
-              value={newGroup.claveMateria}
-              onChange={(e) => setNewGroup({ ...newGroup, claveMateria: e.target.value })}
-              required
-            />
-            <Input
-              label="Código de Grupo"
-              placeholder="6CV3"
-              value={newGroup.codigoGrupo}
-              onChange={(e) => setNewGroup({ ...newGroup, codigoGrupo: e.target.value })}
-              required
-            />
+      {/* Alta de grupo */}
+      <Modal isOpen={grupoModal} onClose={() => !isSaving && setGrupoModal(false)} title="Nuevo grupo" size="md">
+        <form onSubmit={crearGrupo} className="space-y-3">
+          <Select
+            label="Materia del plan"
+            required
+            value={nuevoGrupo.carreraMateriaId}
+            onChange={(e) => setNuevoGrupo({ ...nuevoGrupo, carreraMateriaId: e.target.value })}
+            options={[{ value: '', label: 'Seleccione…' }, ...materiasActivas.map((m) => ({ value: m.carreraMateriaId, label: `${m.codigo} · ${m.nombre}` }))]}
+          />
+          <Select
+            label="Periodo (solo planeados o activos)"
+            required
+            value={nuevoGrupo.periodoAcademicoId}
+            onChange={(e) => setNuevoGrupo({ ...nuevoGrupo, periodoAcademicoId: e.target.value })}
+            options={[{ value: '', label: 'Seleccione…' }, ...periodosAbiertos.map((p) => ({ value: p.periodoAcademicoId, label: `${p.codigo} · ${p.estado}` }))]}
+          />
+          <div className="grid grid-cols-3 gap-3">
+            <Input label="Clave" required maxLength={30} placeholder="G-601B" value={nuevoGrupo.claveGrupo} onChange={(e) => setNuevoGrupo({ ...nuevoGrupo, claveGrupo: e.target.value })} />
+            <Input label="Cupo" type="number" min={1} value={nuevoGrupo.cupoMaximo} onChange={(e) => setNuevoGrupo({ ...nuevoGrupo, cupoMaximo: e.target.value })} />
+            <Input label="Parciales (1–6)" type="number" min={1} max={6} required value={nuevoGrupo.numeroParciales} onChange={(e) => setNuevoGrupo({ ...nuevoGrupo, numeroParciales: e.target.value })} />
           </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Select
-              label="Semestre"
-              value={newGroup.semestre.toString()}
-              onChange={(e) => setNewGroup({ ...newGroup, semestre: Number(e.target.value) })}
-              options={[
-                { label: '5to Semestre', value: '5' },
-                { label: '6to Semestre', value: '6' },
-                { label: '7mo Semestre', value: '7' },
-                { label: '8vo Semestre', value: '8' },
-              ]}
-            />
-            <Select
-              label="Turno"
-              value={newGroup.turno}
-              onChange={(e) =>
-                setNewGroup({
-                  ...newGroup,
-                  turno: e.target.value as 'MATUTINO' | 'VESPERTINO',
-                })
-              }
-              options={[
-                { label: 'Matutino', value: 'MATUTINO' },
-                { label: 'Vespertino', value: 'VESPERTINO' },
-              ]}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Docente Titular"
-              placeholder="Dr. Antonio Méndez"
-              value={newGroup.docenteTitular}
-              onChange={(e) => setNewGroup({ ...newGroup, docenteTitular: e.target.value })}
-              required
-            />
-            <Input
-              label="Aula / Laboratorio Asignado"
-              placeholder="Lab Redes 1"
-              value={newGroup.aula}
-              onChange={(e) => setNewGroup({ ...newGroup, aula: e.target.value })}
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Días de Impartición"
-              placeholder="Lun, Mié"
-              value={newGroup.dias}
-              onChange={(e) => setNewGroup({ ...newGroup, dias: e.target.value })}
-              required
-            />
-            <Input
-              label="Horario"
-              placeholder="07:00 - 09:00"
-              value={newGroup.horario}
-              onChange={(e) => setNewGroup({ ...newGroup, horario: e.target.value })}
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Capacidad Máxima de Alumnos"
-              type="number"
-              min="1"
-              value={newGroup.capacidadMaxima.toString()}
-              onChange={(e) => setNewGroup({ ...newGroup, capacidadMaxima: Number(e.target.value) })}
-              required
-            />
-            <Input
-              label="Número de parciales"
-              type="number"
-              min="1"
-              max="6"
-              step="1"
-              value={newGroup.numeroParciales.toString()}
-              onChange={(e) => setNewGroup({ ...newGroup, numeroParciales: Number(e.target.value) })}
-              helperText="Reglamentario: 1 a 6 parciales"
-              required
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-border-subtle">
-            <Button variant="ghost" type="button" onClick={() => setIsCreateModalOpen(false)}>
-              Cancelar
-            </Button>
-            <Button variant="primary" type="submit">
-              Registrar Sección
+          <p className="text-[11px] text-secondary-slate">El profesor y el horario se asignan después, desde “Gestionar”, donde se validan los choques.</p>
+          {formError && <ErrorLine error={formError} />}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" type="button" onClick={() => setGrupoModal(false)} disabled={isSaving}>Cancelar</Button>
+            <Button variant="primary" type="submit" disabled={isSaving || !nuevoGrupo.carreraMateriaId || !nuevoGrupo.periodoAcademicoId || !nuevoGrupo.claveGrupo.trim()}>
+              {isSaving ? 'Guardando…' : 'Crear grupo'}
             </Button>
           </div>
         </form>
       </Modal>
 
-      {/* Modal: Editar Capacidad / Aula */}
-      <Modal
-        isOpen={isEditCapacityModalOpen}
-        onClose={() => setIsEditCapacityModalOpen(false)}
-        title={`Reconfigurar Grupo ${focusedGroup?.codigoGrupo}`}
-      >
-        <form onSubmit={handleUpdateGroupParam} className="space-y-4">
-          <p className="text-xs text-secondary-slate">
-            Modifica los límites reglamentarios o reasigna el salón de clase. Se mantendrá la validación de cupos de laboratorio.
-          </p>
-
-          <Input
-            label="Capacidad Máxima Autorizada"
-            type="number"
-            value={tempCapacity.toString()}
-            onChange={(e) => setTempCapacity(Number(e.target.value))}
-            required
-          />
-
-          <Input
-            label="Reasignar Aula o Laboratorio"
-            type="text"
-            value={tempAula}
-            onChange={(e) => setTempAula(e.target.value)}
-            required
-          />
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-border-subtle">
-            <Button variant="ghost" type="button" onClick={() => setIsEditCapacityModalOpen(false)}>
-              Cancelar
-            </Button>
-            <Button variant="primary" type="submit">
-              Guardar Reconfiguración
+      {/* Alta de materia */}
+      <Modal isOpen={materiaModal} onClose={() => !isSaving && setMateriaModal(false)} title="Nueva materia del plan de estudios" size="md">
+        <form onSubmit={crearMateria} className="space-y-3">
+          <div className="grid grid-cols-3 gap-3">
+            <Input label="Código" required maxLength={30} placeholder="CS-701" value={nuevaMateria.codigo} onChange={(e) => setNuevaMateria({ ...nuevaMateria, codigo: e.target.value.toUpperCase() })} />
+            <Input label="Créditos" type="number" min={1} max={20} required value={nuevaMateria.creditos} onChange={(e) => setNuevaMateria({ ...nuevaMateria, creditos: e.target.value })} />
+            <Input label="Semestre" type="number" min={1} max={12} value={nuevaMateria.semestre} onChange={(e) => setNuevaMateria({ ...nuevaMateria, semestre: e.target.value })} />
+          </div>
+          <Input label="Nombre" required maxLength={200} value={nuevaMateria.nombre} onChange={(e) => setNuevaMateria({ ...nuevaMateria, nombre: e.target.value })} />
+          <label className="flex items-center gap-2 text-xs text-secondary">
+            <input type="checkbox" checked={nuevaMateria.esObligatoria} onChange={(e) => setNuevaMateria({ ...nuevaMateria, esObligatoria: e.target.checked })} />
+            Materia obligatoria
+          </label>
+          <p className="text-[11px] text-secondary-slate">Se agrega al plan de su carrera. El código debe ser único en el catálogo institucional.</p>
+          {formError && <ErrorLine error={formError} />}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" type="button" onClick={() => setMateriaModal(false)} disabled={isSaving}>Cancelar</Button>
+            <Button variant="primary" type="submit" disabled={isSaving || !nuevaMateria.codigo.trim() || nuevaMateria.nombre.trim().length < 3}>
+              {isSaving ? 'Guardando…' : 'Dar de alta'}
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Gestión de grupo */}
+      <Modal
+        isOpen={detalleOpen}
+        onClose={() => !isSaving && setDetalleOpen(false)}
+        title={detalle ? `Grupo ${detalle.claveGrupo} · ${detalle.materia.nombre}` : 'Gestionar grupo'}
+        size="xl"
+      >
+        {!detalle && !detalleError && <p className="text-xs text-secondary-slate" data-testid="jefe-grupo-loading">Cargando grupo…</p>}
+        {detalleError && <ErrorLine error={detalleError} />}
+
+        {detalle && (
+          <div className="space-y-5 text-xs">
+            <div className="flex flex-wrap gap-4 items-center">
+              <Badge variant={grupoEstadoBadge(detalle.estado)} className="text-[10px]">{detalle.estado}</Badge>
+              <span className="text-secondary-slate">Periodo {detalle.periodo.codigo} ({detalle.periodo.estado})</span>
+              <span className="text-secondary-slate">Materia {detalle.materia.codigo} · {detalle.materia.creditos} créditos</span>
+              <span className="font-mono text-secondary">Inscritos {detalle.inscritos} / {detalle.cupoMaximo ?? '∞'}</span>
+            </div>
+
+            {!editable && (
+              <p className="p-2 rounded bg-gray-50 border border-border text-secondary-slate">
+                Este grupo es de solo consulta: está {detalle.estado} o su periodo está {detalle.periodo.estado}.
+              </p>
+            )}
+            {accionError && <ErrorLine error={accionError} />}
+
+            {/* Configuración y estado */}
+            <section className="space-y-2">
+              <h3 className="text-[11px] uppercase font-bold text-secondary-slate">Configuración</h3>
+              <form onSubmit={guardarConfig} className="flex flex-wrap items-end gap-3">
+                <div className="w-28">
+                  <Input label="Cupo" type="number" min={1} value={config.cupoMaximo} disabled={!editable || isSaving} onChange={(e) => setConfig({ ...config, cupoMaximo: e.target.value })} />
+                </div>
+                <div className="w-28">
+                  <Input label="Parciales" type="number" min={1} max={6} value={config.numeroParciales} disabled={!editable || isSaving} onChange={(e) => setConfig({ ...config, numeroParciales: e.target.value })} />
+                </div>
+                <Button variant="secondary" size="sm" type="submit" disabled={!editable || isSaving}>Guardar</Button>
+              </form>
+              {editable && GRUPO_TRANSICIONES[detalle.estado].length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {GRUPO_TRANSICIONES[detalle.estado].map((destino) =>
+                    confirmar === `estado:${destino}` ? (
+                      <Button key={destino} variant={destino === 'CANCELADO' ? 'danger' : 'primary'} size="sm" disabled={isSaving}
+                        onClick={() => ejecutar(() => actualizarJefeGrupo(detalle.grupoId, { estado: destino }), `Grupo ${detalle.claveGrupo}: ${destino}`)}>
+                        Confirmar: {ESTADO_ACCION[destino]}
+                      </Button>
+                    ) : (
+                      <Button key={destino} variant="ghost" size="sm" disabled={isSaving} onClick={() => setConfirmar(`estado:${destino}`)}>
+                        {ESTADO_ACCION[destino]}
+                      </Button>
+                    )
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Profesor titular */}
+            <section className="space-y-2">
+              <h3 className="text-[11px] uppercase font-bold text-secondary-slate">Profesor titular</h3>
+              {detalle.profesorVigente ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded border border-border">
+                  <span>
+                    <span className="font-semibold text-secondary">{detalle.profesorVigente.nombreCompleto}</span>{' '}
+                    <span className="font-mono text-secondary-slate">{detalle.profesorVigente.numeroEmpleado}</span>
+                    <span className="text-secondary-slate"> · desde {formatFechaHora(detalle.profesorVigente.asignadoEn)}</span>
+                  </span>
+                  {editable &&
+                    (confirmar === 'revocar' ? (
+                      <Button variant="danger" size="sm" disabled={isSaving} leftIcon={<UserMinus className="w-3.5 h-3.5" />}
+                        onClick={() => ejecutar(() => revocarJefeAsignacion(detalle.grupoId, detalle.profesorVigente!.asignacionId), 'Asignación revocada')}>
+                        Confirmar revocación
+                      </Button>
+                    ) : (
+                      <Button variant="ghost" size="sm" disabled={isSaving} leftIcon={<UserMinus className="w-3.5 h-3.5" />} onClick={() => setConfirmar('revocar')}>
+                        Revocar
+                      </Button>
+                    ))}
+                </div>
+              ) : editable ? (
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="w-72">
+                    <Select
+                      label="Profesor de su carrera"
+                      value={profesorSel}
+                      onChange={(e) => setProfesorSel(e.target.value)}
+                      options={[{ value: '', label: 'Seleccione…' }, ...profesoresActivos.map((p) => ({ value: p.profesorId, label: `${p.nombreCompleto} (${p.numeroEmpleado})` }))]}
+                    />
+                  </div>
+                  <Button variant="primary" size="sm" disabled={!profesorSel || isSaving} leftIcon={<UserPlus className="w-3.5 h-3.5" />}
+                    onClick={() => ejecutar(() => asignarJefeProfesor(detalle.grupoId, profesorSel), 'Profesor asignado')}>
+                    Asignar
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-secondary-slate">Sin profesor titular.</p>
+              )}
+              {detalle.historialAsignaciones.length > 0 && (
+                <ul className="pl-3 border-l border-border space-y-1 text-secondary-slate">
+                  {detalle.historialAsignaciones.map((a) => (
+                    <li key={a.asignacionId}>
+                      {a.nombreCompleto} · {formatFechaHora(a.asignadoEn)} → {formatFechaHora(a.revocadoEn)}
+                      {a.revocadoPor ? ` (revocó ${a.revocadoPor})` : ''}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {/* Horario y aulas */}
+            <section className="space-y-2">
+              <h3 className="text-[11px] uppercase font-bold text-secondary-slate flex items-center gap-1">
+                <Clock className="w-3 h-3" /> Horario y aulas
+              </h3>
+              {detalle.sesiones.length === 0 ? (
+                <p className="text-secondary-slate">Sin sesiones registradas.</p>
+              ) : (
+                <ul className="space-y-1">
+                  {detalle.sesiones.map((s) => (
+                    <li key={s.sesionGrupoId} className="flex items-center justify-between gap-2 p-2 rounded border border-border">
+                      <span>
+                        <span className="font-semibold text-secondary">{nombreDia(s.diaSemana)} {s.horaInicio}–{s.horaFin}</span>
+                        <span className="text-secondary-slate"> · {s.aula ?? 'Aula por asignar'}</span>
+                      </span>
+                      {editable && (
+                        <Button variant="ghost" size="sm" disabled={isSaving}
+                          onClick={() => {
+                            setEditandoSesion(s.sesionGrupoId)
+                            setSesionForm({ diaSemana: s.diaSemana, horaInicio: s.horaInicio, horaFin: s.horaFin, aula: s.aula ?? '' })
+                          }}>
+                          Editar
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {editable && (
+                <form onSubmit={guardarSesion} className="flex flex-wrap items-end gap-2 pt-1">
+                  <div className="w-32">
+                    <Select label="Día" value={sesionForm.diaSemana} onChange={(e) => setSesionForm({ ...sesionForm, diaSemana: Number(e.target.value) })} options={DIA_OPCIONES} />
+                  </div>
+                  <div className="w-28">
+                    <Input label="Inicio" type="time" min="07:00" max="22:00" required value={sesionForm.horaInicio} onChange={(e) => setSesionForm({ ...sesionForm, horaInicio: e.target.value })} />
+                  </div>
+                  <div className="w-28">
+                    <Input label="Fin" type="time" min="07:00" max="22:00" required value={sesionForm.horaFin} onChange={(e) => setSesionForm({ ...sesionForm, horaFin: e.target.value })} />
+                  </div>
+                  <div className="w-40">
+                    <Input label="Aula" maxLength={50} placeholder="Aula 204" value={sesionForm.aula} onChange={(e) => setSesionForm({ ...sesionForm, aula: e.target.value })} />
+                  </div>
+                  <Button variant="primary" size="sm" type="submit" disabled={isSaving}>
+                    {editandoSesion ? 'Guardar cambios' : 'Agregar sesión'}
+                  </Button>
+                  {editandoSesion && (
+                    <Button variant="ghost" size="sm" type="button" onClick={() => { setEditandoSesion(null); setSesionForm(emptySesion) }}>
+                      Cancelar edición
+                    </Button>
+                  )}
+                </form>
+              )}
+              <p className="text-[11px] text-secondary-slate">
+                El servidor rechaza choques con otra sesión del grupo, con el aula de otro grupo y con el horario del profesor titular.
+              </p>
+            </section>
+
+            {/* Inscritos (solo consulta) */}
+            <section className="space-y-2" data-testid="jefe-grupo-inscritos">
+              <h3 className="text-[11px] uppercase font-bold text-secondary-slate">
+                Inscritos {inscritos ? `(${inscritos.ocupados} / ${inscritos.cupoMaximo ?? '∞'})` : ''}
+              </h3>
+              {!inscritos ? (
+                <p className="text-secondary-slate">Cargando inscritos…</p>
+              ) : inscritos.inscripciones.length === 0 ? (
+                <p className="text-secondary-slate">Sin alumnos inscritos.</p>
+              ) : (
+                <ul className="space-y-1">
+                  {inscritos.inscripciones.map((i) => (
+                    <li key={i.inscripcionId} className="flex items-center justify-between gap-2 p-2 rounded border border-border">
+                      <span>
+                        <span className="font-semibold text-secondary">{i.nombreCompleto}</span>{' '}
+                        <span className="font-mono text-secondary-slate">{i.matricula}</span>
+                      </span>
+                      <Badge variant={inscripcionEstadoBadge(i.estado)} className="text-[10px]">{i.estado}</Badge>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="text-[11px] text-secondary-slate">Para inscribir o retirar alumnos use “Alumnos e inscripciones”.</p>
+            </section>
+          </div>
+        )}
       </Modal>
     </div>
   )

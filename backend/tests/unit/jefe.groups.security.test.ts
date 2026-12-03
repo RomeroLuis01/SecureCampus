@@ -219,16 +219,15 @@ describe('Grupos — autorización y ámbito por carrera (Jefe de Carrera)', () 
       expect(spy).toHaveBeenCalledTimes(1);
     });
 
-    it('12. Un carreraId enviado por el cliente se ignora: manda la carrera de la sesión', async () => {
-      // Jefe IGE envía una materia ISC y "carreraId: ISC" en el cuerpo para intentar ampliar su ámbito.
-      const spy = vi.spyOn(db, 'query').mockResolvedValueOnce(rows([{ carrera_id: CAR_ISC }]));
-      const err = await runAfterAuth(
-        handlers(),
-        makeReq(JEFE_IGE, { body: body({ carreraId: CAR_ISC }) }),
-        makeRes()
-      );
-      expectClientError(err, 403);
-      expect(spy).toHaveBeenCalledTimes(1);
+    it('12. Un carreraId (u otro campo no previsto) enviado por el cliente se rechaza con 400 sin tocar la BD', async () => {
+      // Fase 4: el esquema es .strict(). Antes el campo se ignoraba y la carrera salía de la sesión;
+      // ahora ni siquiera se procesa la petición (asignación masiva bloqueada en la entrada).
+      const spy = vi.spyOn(db, 'query');
+      for (const extra of [{ carreraId: CAR_ISC }, { estado: 'CERRADO' }, { profesorId: CAR_ISC }]) {
+        const err = await runAfterAuth(handlers(), makeReq(JEFE_IGE, { body: body(extra) }), makeRes());
+        expectClientError(err, 400);
+      }
+      expect(spy).not.toHaveBeenCalled();
     });
 
     it('13. Datos inválidos (parciales fuera de 1–6, cupo negativo, materia no UUID): 400 sin tocar la BD', async () => {

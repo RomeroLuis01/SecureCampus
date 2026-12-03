@@ -216,10 +216,91 @@ export async function seedJefeDev(options?: {
       );
     }
 
+    // 8. Planta docente adicional para la Fase 4 (asignaciones y choques de horario).
+    //    Solo persona + profesor + adscripción: no reciben cuenta de acceso (eso es Administración).
+    const profesores: Array<[string, string, string, string, string, 'ACTIVO' | 'INACTIVO']> = [
+      ['Mariana', 'Ortiz', 'm.ortiz@securecampus.edu', 'DOC-9102', 'ISC', 'ACTIVO'],
+      ['Jorge', 'Pineda', 'j.pineda@securecampus.edu', 'DOC-6650', 'ISC', 'INACTIVO'],
+      ['Ricardo', 'Salas', 'r.salas@securecampus.edu', 'DOC-7310', 'IGE', 'ACTIVO'],
+    ];
+    for (const [nombres, apellido, correo, numEmpleado, carreraCodigo, estadoProf] of profesores) {
+      const pp = await client.query<{ persona_id: string }>(
+        `INSERT INTO nucleo.personas (nombres, apellido_paterno, correo)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (lower(correo)) DO UPDATE SET nombres = EXCLUDED.nombres
+         RETURNING persona_id`,
+        [nombres, apellido, correo]
+      );
+      const pr = await client.query<{ profesor_id: string }>(
+        `INSERT INTO academico.profesores (persona_id, numero_empleado, estado)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (persona_id) DO UPDATE SET estado = EXCLUDED.estado
+         RETURNING profesor_id`,
+        [pp.rows[0].persona_id, numEmpleado, estadoProf]
+      );
+      await client.query(
+        `INSERT INTO academico.profesores_carreras (profesor_id, carrera_id, fecha_inicio)
+         SELECT $1, c.carrera_id, '2024-08-01' FROM nucleo.carreras c WHERE c.codigo = $2
+         ON CONFLICT DO NOTHING`,
+        [pr.rows[0].profesor_id, carreraCodigo]
+      );
+    }
+
+    // 9. Segunda alumna de ISC inscrita en G-603A: deja al grupo con 2 inscritos para probar
+    //    que el cupo no puede bajar de los alumnos ya inscritos. Sin cuenta de acceso.
+    const sofPersona = await client.query<{ persona_id: string }>(
+      `INSERT INTO nucleo.personas (nombres, apellido_paterno, correo)
+       VALUES ('Sofía', 'Navarro', 's.navarro@securecampus.edu')
+       ON CONFLICT (lower(correo)) DO UPDATE SET nombres = EXCLUDED.nombres
+       RETURNING persona_id`
+    );
+    const sofAlumno = await client.query<{ alumno_id: string }>(
+      `INSERT INTO academico.alumnos (persona_id, matricula, estado)
+       VALUES ($1, '202301088', 'ACTIVO')
+       ON CONFLICT (persona_id) DO UPDATE SET matricula = EXCLUDED.matricula
+       RETURNING alumno_id`,
+      [sofPersona.rows[0].persona_id]
+    );
+    await client.query(
+      `INSERT INTO academico.alumnos_carreras (alumno_id, carrera_id, fecha_inicio, fecha_fin)
+       SELECT $1, c.carrera_id, '2023-08-01', NULL FROM nucleo.carreras c WHERE c.codigo = 'ISC'
+       ON CONFLICT DO NOTHING`,
+      [sofAlumno.rows[0].alumno_id]
+    );
+    await client.query(
+      `INSERT INTO academico.inscripciones (alumno_id, grupo_id, estado)
+       SELECT $1, g.grupo_id, 'INSCRITO'
+         FROM academico.grupos g
+        WHERE g.clave_grupo = 'G-603A' AND g.periodo_academico_id = $2
+       ON CONFLICT DO NOTHING`,
+      [sofAlumno.rows[0].alumno_id, periodoActivoId]
+    );
+
+    // 10. Alumno INACTIVO de ISC (Fase 5): el servidor debe rechazar su inscripción (409). Sin cuenta.
+    const andPersona = await client.query<{ persona_id: string }>(
+      `INSERT INTO nucleo.personas (nombres, apellido_paterno, correo)
+       VALUES ('Andrés', 'Luna', 'a.luna@securecampus.edu')
+       ON CONFLICT (lower(correo)) DO UPDATE SET nombres = EXCLUDED.nombres
+       RETURNING persona_id`
+    );
+    const andAlumno = await client.query<{ alumno_id: string }>(
+      `INSERT INTO academico.alumnos (persona_id, matricula, estado)
+       VALUES ($1, '202201015', 'INACTIVO')
+       ON CONFLICT (persona_id) DO UPDATE SET matricula = EXCLUDED.matricula, estado = EXCLUDED.estado
+       RETURNING alumno_id`,
+      [andPersona.rows[0].persona_id]
+    );
+    await client.query(
+      `INSERT INTO academico.alumnos_carreras (alumno_id, carrera_id, fecha_inicio, fecha_fin)
+       SELECT $1, c.carrera_id, '2022-08-01', NULL FROM nucleo.carreras c WHERE c.codigo = 'ISC'
+       ON CONFLICT DO NOTHING`,
+      [andAlumno.rows[0].alumno_id]
+    );
+
     await client.query('COMMIT');
     inTransaction = false;
     console.log(
-      `ÉXITO: carrera IGE, jefe ${JEFE_IGE_CORREO}, alumno ${ALUMNO_IGE_CORREO}, grupo G-501A, horarios y solicitudes sembrados.`
+      `ÉXITO: carrera IGE, jefe ${JEFE_IGE_CORREO}, alumno ${ALUMNO_IGE_CORREO}, grupo G-501A, horarios, solicitudes, planta docente y alumnos de prueba sembrados.`
     );
 
     return { success: true, carreraCodigo: 'IGE', jefeCorreo: JEFE_IGE_CORREO, grupoClave: 'G-501A' };

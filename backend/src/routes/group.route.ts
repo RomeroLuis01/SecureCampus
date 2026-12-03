@@ -26,7 +26,10 @@ const createGroupSchema = z.object({
     .int('El número de parciales debe ser un entero')
     .min(1, 'El mínimo institucional es 1 parcial')
     .max(6, 'El máximo institucional es 6 parciales'),
-});
+})
+  // .strict(): un campo no previsto (carreraId, estado, profesorId…) se rechaza con 400 en vez de
+  // ignorarse en silencio. La carrera siempre sale del plan de estudios y de la sesión.
+  .strict();
 
 const updateGroupSchema = z.object({
   cupoMaximo: z.number().int().positive('El cupo debe ser positivo').optional().nullable(),
@@ -36,7 +39,19 @@ const updateGroupSchema = z.object({
     .min(1, 'El mínimo institucional es 1 parcial')
     .max(6, 'El máximo institucional es 6 parciales')
     .optional(),
-});
+  estado: z.enum(['PLANEADO', 'ABIERTO', 'CERRADO', 'CANCELADO'], { error: 'Estado de grupo inválido' }).optional(),
+})
+  .strict()
+  .refine((d) => d.cupoMaximo !== undefined || d.numeroParciales !== undefined || d.estado !== undefined, {
+    message: 'Indique al menos un dato a modificar (cupo, parciales o estado)',
+  });
+
+/** Mensaje público a partir del primer error de zod (sin reenviar el error crudo). */
+function zodMessage(issues: Array<{ code?: string; message?: string }> | undefined, fallback: string): string {
+  const issue = issues?.[0];
+  if (issue?.code === 'unrecognized_keys') return 'La solicitud contiene campos no permitidos';
+  return issue?.message || fallback;
+}
 
 const grupoIdSchema = z.string().uuid();
 
@@ -68,7 +83,7 @@ groupRouter.post(
     try {
       const parsed = createGroupSchema.safeParse(req.body);
       if (!parsed.success) {
-        const msg = parsed.error.issues?.[0]?.message || 'Datos de grupo inválidos';
+        const msg = zodMessage(parsed.error.issues, 'Datos de grupo inválidos');
         throw new AppClientError(msg, 400);
       }
 
@@ -111,7 +126,8 @@ groupRouter.get(
 
 /**
  * PATCH /api/v1/grupos/:grupoId
- * Updates group parameters (cupo or numeroParciales).
+ * Updates group parameters (cupo, numeroParciales or estado).
+ * Business rules (service): cupo >= inscritos, valid estado transitions, no edits on CERRADO/CANCELADO.
  * Protected by requireAuth, roles JEFE_CARRERA/ADMINISTRADOR, permission grupos.actualizar and career scope.
  */
 groupRouter.patch(
@@ -125,7 +141,7 @@ groupRouter.patch(
 
       const parsed = updateGroupSchema.safeParse(req.body);
       if (!parsed.success) {
-        const msg = parsed.error.issues?.[0]?.message || 'Datos de actualización inválidos';
+        const msg = zodMessage(parsed.error.issues, 'Datos de actualización inválidos');
         throw new AppClientError(msg, 400);
       }
 

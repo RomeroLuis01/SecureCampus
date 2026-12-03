@@ -22,6 +22,7 @@ import {
   CurricularOfferView,
   JefeProfileView,
   JefeSolicitudesView,
+  JefeAlumnosView,
 } from './pages/jefe_carrera'
 
 export default function App() {
@@ -59,6 +60,7 @@ export default function App() {
             <Route index element={<JefeDashboard />} />
             <Route path="docentes" element={<TeacherStaffView />} />
             <Route path="oferta" element={<CurricularOfferView />} />
+            <Route path="alumnos" element={<JefeAlumnosView />} />
             <Route path="solicitudes" element={<JefeSolicitudesView />} />
             <Route path="perfil" element={<JefeProfileView />} />
           </Route>

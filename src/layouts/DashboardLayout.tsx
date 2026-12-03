@@ -124,16 +124,19 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ role = 'estudi
           icon: <LayoutDashboard className="w-4 h-4" />,
         },
         {
-          label: 'Gestión Planta Docente',
+          label: 'Planta Docente',
           to: '/jefe_carrera/docentes',
           icon: <Users className="w-4 h-4" />,
-          badge: 24,
         },
         {
           label: 'Oferta Curricular & Horarios',
           to: '/jefe_carrera/oferta',
           icon: <Calendar className="w-4 h-4" />,
-          badge: 48,
+        },
+        {
+          label: 'Alumnos e Inscripciones',
+          to: '/jefe_carrera/alumnos',
+          icon: <GraduationCap className="w-4 h-4" />,
         },
         {
           label: 'Solicitudes Académicas',

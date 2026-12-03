@@ -709,3 +709,239 @@ export async function resolverJefeSolicitud(
     'Acceso denegado: no tiene autorización para resolver esta solicitud'
   );
 }
+
+// --- Jefe de Carrera · Gestión académica (Fase 4) ----------------------------
+// Grupos (crear / editar cupo-parciales-estado), profesor titular, horarios/aulas y alta de
+// materias. Nunca se envían IDs de carrera, usuario ni periodo de sesiones: el servidor los
+// deriva de la sesión y del grupo. Las respuestas 400/403/404/409 llegan con su mensaje real.
+
+export interface JefeGrupoSesion {
+  sesionGrupoId: string;
+  diaSemana: number;
+  horaInicio: string;
+  horaFin: string;
+  aula: string | null;
+}
+
+export interface JefeAsignacion {
+  asignacionId: string;
+  profesorId: string;
+  numeroEmpleado: string;
+  nombreCompleto: string;
+  asignadoEn: string;
+  asignadoPor: string | null;
+  revocadoEn: string | null;
+  revocadoPor: string | null;
+}
+
+export interface JefeGrupoDetalle {
+  grupoId: string;
+  claveGrupo: string;
+  estado: JefeGrupoEstado;
+  cupoMaximo: number | null;
+  numeroParciales: number;
+  inscritos: number;
+  carreraCodigo: string;
+  materia: { carreraMateriaId: string; codigo: string; nombre: string; creditos: number; semestre: number | null };
+  periodo: { periodoAcademicoId: string; codigo: string; nombre: string; estado: string };
+  sesiones: JefeGrupoSesion[];
+  profesorVigente: JefeAsignacion | null;
+  historialAsignaciones: JefeAsignacion[];
+}
+
+export interface JefeSesionInput {
+  diaSemana: number;
+  horaInicio: string;
+  horaFin: string;
+  aula?: string | null;
+}
+
+export interface JefeCrearGrupoInput {
+  carreraMateriaId: string;
+  periodoAcademicoId: string;
+  claveGrupo: string;
+  cupoMaximo?: number | null;
+  numeroParciales: number;
+}
+
+export interface JefeActualizarGrupoInput {
+  cupoMaximo?: number | null;
+  numeroParciales?: number;
+  estado?: JefeGrupoEstado;
+}
+
+export interface JefeCrearMateriaInput {
+  codigo: string;
+  nombre: string;
+  creditos: number;
+  semestre?: number | null;
+  esObligatoria?: boolean;
+  descripcion?: string;
+}
+
+export interface JefeMateriaCreada {
+  materiaId: string;
+  carreraMateriaId: string;
+  carreraCodigo: string;
+  codigo: string;
+  nombre: string;
+  creditos: number;
+  semestre: number | null;
+  esObligatoria: boolean;
+}
+
+async function jefeMutate<T>(
+  method: 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body: unknown,
+  fallback: string
+): Promise<T> {
+  const init: RequestInit = { method, credentials: 'include' };
+  if (body !== undefined) {
+    init.headers = { 'Content-Type': 'application/json' };
+    init.body = JSON.stringify(body);
+  }
+  const response = await fetch(`${API_BASE}${path}`, init);
+  return parseAcademicResponse<T>(
+    response,
+    fallback,
+    'Acceso denegado: no tiene autorización para modificar este recurso de su carrera'
+  );
+}
+
+const seg = (id: string) => encodeURIComponent(id);
+
+export function getJefeGrupoDetalle(grupoId: string): Promise<JefeGrupoDetalle> {
+  return jefeGet<JefeGrupoDetalle>(`/grupos/${seg(grupoId)}`, 'Error al consultar el detalle del grupo');
+}
+
+/** POST /grupos — el servidor valida que la materia sea del plan de su carrera. */
+export function crearJefeGrupo(input: JefeCrearGrupoInput): Promise<{ grupoId: string; claveGrupo: string }> {
+  return jefeMutate('POST', '/grupos', input, 'Error al crear el grupo');
+}
+
+/** PATCH /grupos/:id — cupo, parciales o estado (reglas de cupo y transiciones en el servidor). */
+export function actualizarJefeGrupo(grupoId: string, input: JefeActualizarGrupoInput): Promise<unknown> {
+  return jefeMutate('PATCH', `/grupos/${seg(grupoId)}`, input, 'Error al actualizar el grupo');
+}
+
+export function asignarJefeProfesor(grupoId: string, profesorId: string): Promise<JefeGrupoDetalle> {
+  return jefeMutate('POST', `/jefe/grupos/${seg(grupoId)}/profesor`, { profesorId }, 'Error al asignar el profesor');
+}
+
+export function revocarJefeAsignacion(grupoId: string, asignacionId: string): Promise<JefeGrupoDetalle> {
+  return jefeMutate(
+    'DELETE',
+    `/jefe/grupos/${seg(grupoId)}/profesor/${seg(asignacionId)}`,
+    undefined,
+    'Error al revocar la asignación'
+  );
+}
+
+export function agregarJefeSesion(grupoId: string, sesion: JefeSesionInput): Promise<JefeGrupoDetalle> {
+  return jefeMutate('POST', `/jefe/grupos/${seg(grupoId)}/sesiones`, sesion, 'Error al agregar la sesión');
+}
+
+export function editarJefeSesion(grupoId: string, sesionId: string, sesion: JefeSesionInput): Promise<JefeGrupoDetalle> {
+  return jefeMutate(
+    'PATCH',
+    `/jefe/grupos/${seg(grupoId)}/sesiones/${seg(sesionId)}`,
+    sesion,
+    'Error al editar la sesión'
+  );
+}
+
+export function crearJefeMateria(input: JefeCrearMateriaInput): Promise<JefeMateriaCreada> {
+  return jefeMutate('POST', '/jefe/materias', input, 'Error al dar de alta la materia');
+}
+
+// --- Jefe de Carrera · Alumnos e inscripciones (Fase 5) -----------------------
+// La carrera la decide el servidor por la sesión. Inscribir solo envía { alumnoId }; retirar no
+// lleva cuerpo y en el servidor es un UPDATE a CANCELADA (queda historial).
+
+export type JefeInscripcionEstado = 'INSCRITO' | 'COMPLETADA' | 'CANCELADA';
+export type JefeAlumnoEstado = 'ACTIVO' | 'INACTIVO' | 'EGRESADO' | 'BAJA';
+
+export interface JefeAlumnoItem {
+  alumnoId: string;
+  matricula: string;
+  nombreCompleto: string;
+  correo: string;
+  estado: JefeAlumnoEstado;
+  carreraCodigo: string;
+  inscripcionesVigentes: number;
+}
+
+export interface JefeHistorialInscripcion {
+  estadoAnterior: JefeInscripcionEstado | null;
+  estadoNuevo: JefeInscripcionEstado;
+  cambiadoEn: string;
+  cambiadoPor: string | null;
+  motivo: string | null;
+}
+
+export interface JefeInscripcionAlumno {
+  inscripcionId: string;
+  estado: JefeInscripcionEstado;
+  inscritoEn: string;
+  completadoEn: string | null;
+  canceladoEn: string | null;
+  grupo: { grupoId: string; claveGrupo: string; estado: JefeGrupoEstado };
+  materia: { codigo: string; nombre: string; creditos: number };
+  periodo: { periodoAcademicoId: string; codigo: string; estado: JefePeriodoEstado };
+  historial: JefeHistorialInscripcion[];
+}
+
+export interface JefeAlumnoDetalle extends JefeAlumnoItem {
+  carreraNombre: string;
+  fechaIngreso: string | null;
+  inscripciones: JefeInscripcionAlumno[];
+}
+
+export interface JefeInscritoGrupo {
+  inscripcionId: string;
+  alumnoId: string;
+  matricula: string;
+  nombreCompleto: string;
+  estado: JefeInscripcionEstado;
+  inscritoEn: string;
+  canceladoEn: string | null;
+}
+
+export interface JefeInscripcionesGrupo {
+  grupoId: string;
+  claveGrupo: string;
+  estado: JefeGrupoEstado;
+  cupoMaximo: number | null;
+  ocupados: number;
+  inscripciones: JefeInscritoGrupo[];
+}
+
+export function getJefeAlumnos(filtros: { q?: string; estado?: JefeAlumnoEstado } = {}): Promise<JefeAlumnoItem[]> {
+  const params = new URLSearchParams();
+  if (filtros.q && filtros.q.trim()) params.set('q', filtros.q.trim());
+  if (filtros.estado) params.set('estado', filtros.estado);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return jefeGet<JefeAlumnoItem[]>(`/alumnos${qs}`, 'Error al consultar los alumnos de la carrera');
+}
+
+export function getJefeAlumno(alumnoId: string): Promise<JefeAlumnoDetalle> {
+  return jefeGet<JefeAlumnoDetalle>(`/alumnos/${seg(alumnoId)}`, 'Error al consultar el alumno');
+}
+
+export function getJefeInscripcionesGrupo(grupoId: string): Promise<JefeInscripcionesGrupo> {
+  return jefeGet<JefeInscripcionesGrupo>(`/grupos/${seg(grupoId)}/inscripciones`, 'Error al consultar los inscritos del grupo');
+}
+
+export function inscribirJefeAlumno(grupoId: string, alumnoId: string): Promise<JefeInscripcionesGrupo> {
+  return jefeMutate('POST', `/jefe/grupos/${seg(grupoId)}/inscripciones`, { alumnoId }, 'Error al inscribir al alumno');
+}
+
+export function retirarJefeInscripcion(grupoId: string, inscripcionId: string): Promise<JefeInscripcionesGrupo> {
+  return jefeMutate(
+    'DELETE',
+    `/jefe/grupos/${seg(grupoId)}/inscripciones/${seg(inscripcionId)}`,
+    undefined,
+    'Error al retirar al alumno'
+  );
+}

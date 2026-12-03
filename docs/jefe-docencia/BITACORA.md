@@ -1,0 +1,154 @@
+# Bitácora — Módulo Jefe de Docencia (rol `JEFE_CARRERA`)
+
+Registro de lo desarrollado por fase, para la presentación final.
+Rama de trabajo única: `Jefe-Docencia`. Se integra a `main` mediante pull request.
+
+## Decisiones generales
+- **"Jefe de Docencia" usa el rol existente `JEFE_CARRERA`.** No se creó un rol nuevo, y el alcance se limita por `usuarios_roles.carrera_id`.
+- **El ámbito se toma de la sesión.**
+  - `resolveJefeCarreraIds(req.user)` obtiene las carreras de la cookie de sesión, nunca de lo que envía el navegador.
+  - El cliente no manda `carreraId`, `usuarioId` ni `personaId`.
+- **Cadena de seguridad en cada ruta:**
+  1. `requireAuth`: cookie HttpOnly y CSRF por Origin en POST/PATCH/DELETE.
+  2. `requireRoles('JEFE_CARRERA')`.
+  3. `requirePermissions(...)`.
+  4. Ámbito de carrera.
+- **Códigos de respuesta:**
+  - 401: no hay sesión.
+  - 403: hay sesión pero no tiene permiso, o el recurso es de otra carrera.
+  - 400: dato inválido.
+  - 404: no existe, o no se revela que exista.
+  - 409: conflicto con el estado actual.
+- **Nada se borra.** La BD le revoca DELETE a la aplicación (política del proyecto). Se corrige con UPDATE o se revoca con fecha, y el historial se conserva.
+
+## Fase 0–1 — Ámbito por carrera en `/grupos` y semilla (commit `67e7d26`, PR #1)
+- Se agregó `jefe.scope.ts`, que resuelve las carreras del jefe a partir de su sesión.
+- `/grupos` quedó filtrado por carrera. Un jefe no puede ver ni editar grupos de otra carrera; si lo intenta, recibe 403. Esto corrige un riesgo de IDOR/BOLA.
+- Se agregó la semilla de desarrollo `scripts/seed-jefe-dev.ts`, que crea la carrera IGE y datos de prueba. Tiene protecciones para correr solo en desarrollo.
+- Pruebas: `jefe.scope.test.ts`, `jefe.groups.security.test.ts` y `jefe.seed.security.test.ts`.
+
+## Fase 2 — Dashboard y perfil con datos reales (commit `112d134`, PR #2)
+- Endpoints de lectura:
+  - `/jefe/perfil`
+  - `/jefe/resumen`
+  - `/jefe/grupos`
+  - `/jefe/profesores`
+  - `/jefe/catalogos`
+- El jefe solo puede editar su propio teléfono (PATCH `/jefe/perfil`).
+- Dashboard y Perfil dejaron de usar datos simulados.
+- Pruebas: `jefe.portal.security.test.ts` y `jefe.frontend.test.ts`.
+
+## Fase 3 — Solicitudes académicas (commit `5a559f1`, PR #3)
+- El jefe puede listar y revisar las solicitudes de los alumnos de su carrera, y aprobarlas o rechazarlas.
+- **Transiciones válidas:** PENDIENTE → EN_REVISION → APROBADA o RECHAZADA. Los estados finales no se pueden cambiar; intentarlo da 409.
+- Rechazar exige un motivo de al menos 10 caracteres.
+- Se registra quién resolvió, y ese dato lo toma el servidor de la sesión.
+- Se agregó la migración `observaciones_solicitud`. Se ajustó `request.service.ts` del módulo de Emma, con aviso en el PR.
+- El texto que escribe el alumno se muestra como texto y no como HTML, para evitar XSS.
+- Pruebas: `jefe.solicitudes.security.test.ts` y `jefe.solicitudes.frontend.test.ts`.
+
+## Fase 4 — Gestión académica (commit `832067e`, PR #5)
+**Funcionalidad**
+- **Grupos:**
+  - Crear grupos.
+  - Editar cupo y parciales.
+  - Cambiar el estado: PLANEADO → ABIERTO o CANCELADO, y ABIERTO → CERRADO o CANCELADO. CERRADO y CANCELADO son finales.
+- **Profesor titular:**
+  - Hay uno solo por grupo; para cambiarlo, primero se revoca el actual.
+  - Revocar no borra: guarda `revocado_en` y quién revocó, y deja historial.
+- **Horario y aulas:** agregar y editar sesiones con día (1–6), hora (07:00–22:00) y aula.
+- **Materias:** alta de materias en el plan de estudios de su carrera.
+- **Planta docente:** solo consulta, con la carga de cada profesor (grupos y horas por semana). El alta de profesores corresponde a Administración.
+
+**Reglas que valida el servidor**
+- Choques que se rechazan con 409:
+  - con otra sesión del mismo grupo;
+  - con el mismo aula de otro grupo en el periodo (sin distinguir mayúsculas ni espacios);
+  - con el horario del profesor titular.
+- Un profesor de otra carrera da 404, para no revelar que existe. Un profesor INACTIVO da 409.
+- No se modifican grupos CERRADOS/CANCELADOS ni periodos que no estén PLANEADO/ACTIVO.
+- El cupo no puede quedar por debajo de los inscritos, y no se puede cancelar un grupo que tiene inscritos.
+- Las operaciones corren en transacción con `SELECT … FOR UPDATE`, que bloquea la fila mientras se valida, y el ámbito se revalida dentro de ella.
+- Los esquemas son `.strict()`: si llegan campos no permitidos, la respuesta es 400.
+
+**Problema encontrado y cómo se resolvió**
+- **Qué pasó:** el endpoint para borrar sesiones respondía 500 con "permission denied for table sesiones_grupo".
+- **Causa:** la política del proyecto. La BD no permite DELETE a la aplicación.
+- **Decisión:** no se otorgó el permiso. Se cambió a corregir la sesión con PATCH.
+
+**Pruebas y evidencia**
+- 40 pruebas nuevas de seguridad del backend (`jefe.gestion.security.test.ts`) y 13 del frontend (`jefe.gestion.frontend.test.ts`).
+- Suite completa: 27 archivos y 473 pruebas en verde.
+- `tsc` sin errores y `npm run build` correcto.
+- **Pruebas de mutación: 18/18.** Se introdujeron errores a propósito en el código y las pruebas detectaron los 18.
+- **E2E contra la BD real con curl: 72/72.** Cubrió:
+  - permisos;
+  - IDOR (otra carrera);
+  - choques de aula, de grupo y de profesor;
+  - cupo menor que los inscritos;
+  - transiciones de estado;
+  - CSRF.
+- La semilla agrega 3 profesores sin acceso al sistema (uno INACTIVO y uno de IGE) y una alumna inscrita en G-603A.
+
+## Fase 5 — Alumnos e inscripciones
+Cubre el punto 4.B del documento de división de trabajo: "Consultar alumnos e inscripciones dentro del ámbito autorizado. Validar duplicidad de inscripciones y reglas de periodo/cupo".
+
+**Funcionalidad**
+- **Nueva página "Alumnos e inscripciones":**
+  - Lista los alumnos con carrera vigente en su jefatura, con búsqueda por matrícula, nombre o correo y filtro por estado.
+  - Muestra el detalle de cada alumno: sus inscripciones y el historial de cada una (quién hizo el cambio y cuándo).
+  - Permite inscribir a un alumno en un grupo ABIERTO del periodo y retirarlo.
+- **Oferta curricular → Gestionar:** ahora muestra los inscritos del grupo, solo como consulta.
+
+**Endpoints y permisos.** Los permisos ya existían en el catálogo: `inscripciones.crear` e `inscripciones.eliminar`.
+- `GET /jefe/alumnos`, `GET /jefe/alumnos/:id` y `GET /jefe/grupos/:id/inscripciones`: usan `grupos.leer`, igual que la consulta de profesores.
+- `POST /jefe/grupos/:id/inscripciones`: usa `inscripciones.crear`. Solo acepta `{ alumnoId }`.
+- `DELETE /jefe/grupos/:id/inscripciones/:inscripcionId`: usa `inscripciones.eliminar`. Internamente es un **UPDATE a CANCELADA**, no un borrado.
+
+**Reglas al inscribir.** Se revisan en este orden; todas responden 409 salvo las indicadas.
+1. El grupo debe ser de su carrera; si no, **403** (IDOR).
+2. El periodo debe estar PLANEADO o ACTIVO.
+3. El grupo debe estar ABIERTO.
+4. El alumno debe ser de su carrera; si no, **404**, para no revelar que existe. Además debe ser de la misma carrera que el grupo.
+5. El alumno debe estar ACTIVO.
+6. **Duplicidad:** no puede tener ya la misma materia en el mismo periodo, ni en ese grupo ni en otro.
+7. **Cupo:** no puede quedar por encima del cupo del grupo.
+8. **Choque de horario del alumno** con sus otros grupos del periodo.
+
+Grupo y alumno se bloquean con `FOR UPDATE`. Así, dos inscripciones al mismo tiempo no pueden rebasar el cupo ni crear un choque.
+
+**Reglas que la BD NO tenía y se agregaron en el servidor (hallazgos)**
+1. **Periodo cerrado.** Un grupo puede seguir ABIERTO aunque su periodo ya esté CERRADO; es el caso de G-602A en 2026-A. El trigger de la BD solo revisaba el estado del grupo, así que habría aceptado inscripciones en un periodo terminado.
+2. **Choque de horario del alumno.** La BD no impedía inscribir a un alumno en dos grupos a la misma hora.
+
+**Reglas al retirar**
+- La inscripción debe pertenecer al grupo de la URL; si no, 404. Esto evita retirar de otro grupo cambiando IDs.
+- No se puede retirar si:
+  - la inscripción ya está COMPLETADA o CANCELADA (estado final);
+  - ya tiene calificaciones capturadas;
+  - el grupo está cerrado o cancelado, o su periodo está cerrado.
+- El retiro queda en `historial_estado_inscripcion` con el usuario de la sesión. Lo registra el trigger de la BD.
+
+**Pruebas y evidencia**
+- 28 pruebas nuevas de seguridad del backend (`jefe.inscripciones.security.test.ts`) y 10 del frontend (`jefe.inscripciones.frontend.test.ts`).
+- Suite completa: 29 archivos y 511 pruebas en verde. `tsc` y `npm run build` sin errores.
+- **Pruebas de mutación: 20/20.**
+  - En la primera corrida hubo 16/19.
+  - Una mutación sobrevivía porque la prueba llegaba a la BD real y obtenía el 404 esperado por casualidad. Se corrigió: ahora las pruebas unitarias bloquean la BD real.
+  - Además se reforzaron las verificaciones del SQL que filtra por grupo y por carrera.
+- **E2E contra la BD real: 63/63.** Cubrió:
+  - 401, 403 por rol y CSRF por Origin externo;
+  - ámbito por sesión (IGE no ve ISC y viceversa);
+  - búsqueda con `%` tratado como texto literal;
+  - duplicidad, INACTIVO, periodo cerrado, choque de horario y cupo lleno;
+  - retiro con calificación capturada (409);
+  - retiro correcto: la fila queda como CANCELADA con su historial;
+  - reinscripción después de un retiro;
+  - comprobación de que ninguna fila se borró.
+- La semilla agrega a Andrés Luna, alumno INACTIVO de ISC sin cuenta de acceso. Sirve para probar el rechazo.
+- Para limpiar los datos `E2E-` de la BD local, el script usa `session_replication_role=replica`. Es necesario porque el historial de inscripciones es de solo inserción. Esto se usa únicamente para datos de prueba y en local.
+
+## Pendiente
+- Fase 6: pruebas y evidencia final.
+- Presentación: el contenido y los puntos solicitados se definirán después.
+- Semgrep sigue pendiente por un problema de SSL. Es un error de configuración, no un hallazgo de seguridad.
