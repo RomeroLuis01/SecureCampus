@@ -309,10 +309,12 @@ export const TeacherGradesView: React.FC = () => {
       setFeedback(null)
       setReloadWarning(null)
       setCellErrorKey(null)
+      setDraftValues({})
       setGroupGrades(null)
       loadGroupGrades(selectedGroupId, true, false)
     } else {
       ++gradesRequestIdRef.current
+      setDraftValues({})
       setGroupGrades(null)
       setReloadWarning(null)
       setGradesError(null)
@@ -450,15 +452,13 @@ export const TeacherGradesView: React.FC = () => {
       })
 
       if (outcome.persisted && outcome.saved) {
-        // Limpiar borrador de esa inscripción persistida sin afectar borradores de otros grupos
-        setDraftValues((prev) => {
-          const next = { ...prev }
-          delete next[key]
-          return next
-        })
-
-        // Solo actualizar avisos si el docente continúa viendo el grupo guardado
+        // Solo actualizar borradores y avisos si el docente continúa viendo el grupo guardado
         if (outcome.isSameGroup) {
+          setDraftValues((prev) => {
+            const next = { ...prev }
+            delete next[key]
+            return next
+          })
           const saved = outcome.saved
           const baseSuccess = `Parcial ${saved.numeroParcial} guardado (${saved.valorCalificacion}).${
             saved.calificacionFinal !== null

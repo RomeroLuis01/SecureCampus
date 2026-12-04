@@ -575,11 +575,13 @@ test.describe.serial('E2E Módulo Profesor — SecureCampus (securecampus_test)'
 
     // Cambiar de grupo antes de que termine el POST
     await groupSelect.selectOption(dataset.grupo2.grupoId);
+    await expect(page.getByTestId('unsaved-drafts-badge')).toHaveCount(0);
     await expect(page.locator('tr', { hasText: dataset.grupo2.alumnoOnlyG2Matricula })).toBeVisible();
 
     releaseStalePost();
     // Esperamos un breve instante y verificamos que seguimos mostrando grupo 2 (sin mezcla ni sobrescritura)
     await expect(groupSelect).toHaveValue(dataset.grupo2.grupoId);
+    await expect(page.getByTestId('unsaved-drafts-badge')).toHaveCount(0);
     await expect(page.locator('tr', { hasText: dataset.grupo2.alumnoOnlyG2Matricula })).toBeVisible();
     await expect(page.locator('tr', { hasText: dataset.grupo1.alumno2Matricula })).toHaveCount(0);
 
@@ -697,6 +699,94 @@ test.describe.serial('E2E Módulo Profesor — SecureCampus (securecampus_test)'
     await page.getByRole('button', { name: /Seleccionar grupo disponible/i }).click();
     await expect(page.getByTestId('invalid-grades-group-notice')).toHaveCount(0);
     await expect(groupSelect).not.toHaveValue('');
+
+    // 8. Regresión de concurrencia: fallo tardío del POST de grupo1 mientras GET de grupo2 sigue en vuelo no filtra badge ni error
+    await groupSelect.selectOption(dataset.grupo1.grupoId);
+    await expect(page.locator('tr', { hasText: dataset.grupo1.alumno2Matricula })).toBeVisible();
+
+    let releaseLatePost!: () => void;
+    let releaseLateGet2!: () => void;
+    let latePostStarted!: () => void;
+    let lateGet2Started!: () => void;
+    const latePostStartedPromise = new Promise<void>((res) => {
+      latePostStarted = res;
+    });
+    const lateGet2StartedPromise = new Promise<void>((res) => {
+      lateGet2Started = res;
+    });
+
+    const latePostUrl = `**/api/v1/profesor/grupos/${dataset.grupo1.grupoId}/calificaciones/parcial`;
+    const lateGet2Url = `**/api/v1/profesor/grupos/${dataset.grupo2.grupoId}/calificaciones`;
+
+    let interceptedPost = false;
+    await page.route(latePostUrl, async (route) => {
+      if (interceptedPost) {
+        await route.continue();
+        return;
+      }
+      interceptedPost = true;
+      latePostStarted();
+      await new Promise<void>((done) => {
+        releaseLatePost = done;
+      });
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'Error tardío aislado' } }),
+      });
+    });
+
+    let interceptedGet2 = false;
+    await page.route(lateGet2Url, async (route) => {
+      if (interceptedGet2) {
+        await route.continue();
+        return;
+      }
+      interceptedGet2 = true;
+      lateGet2Started();
+      await new Promise<void>((done) => {
+        releaseLateGet2 = done;
+      });
+      await route.continue();
+    });
+
+    const p1G1Input = page.locator('input[type="number"][aria-label^="Parcial 1 de "]').first();
+    await p1G1Input.fill('79');
+    tracker.allowExpectedNetworkErrorStatus(true);
+    await p1G1Input.press('Enter');
+    await latePostStartedPromise;
+
+    const latePost500Promise = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/api/v1/profesor/grupos/${dataset.grupo1.grupoId}/calificaciones/parcial`) &&
+        res.status() === 500
+    );
+    const lateGet2ResPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/api/v1/profesor/grupos/${dataset.grupo2.grupoId}/calificaciones`) &&
+        res.status() === 200
+    );
+
+    await groupSelect.selectOption(dataset.grupo2.grupoId);
+    await lateGet2StartedPromise;
+
+    // El POST tardío del grupo 1 falla mientras el GET del grupo 2 continúa en vuelo
+    releaseLatePost();
+    await latePost500Promise;
+    await expect(page.getByTestId('unsaved-drafts-badge')).toHaveCount(0);
+    await expect(page.getByText('Error tardío aislado')).toHaveCount(0);
+
+    // Al responder el GET del grupo 2, la matriz y el estado permanecen limpios
+    releaseLateGet2();
+    await lateGet2ResPromise;
+
+    await page.unroute(latePostUrl);
+    await page.unroute(lateGet2Url);
+
+    await expect(page.locator('tr', { hasText: dataset.grupo2.alumnoOnlyG2Matricula })).toBeVisible();
+    await expect(page.getByText('Error tardío aislado')).toHaveCount(0);
+    await expect(page.getByTestId('unsaved-drafts-badge')).toHaveCount(0);
+    tracker.allowExpectedNetworkErrorStatus(false);
 
     tracker.assertClean();
     await context.close();

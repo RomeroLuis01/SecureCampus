@@ -469,5 +469,25 @@ describe('Teacher Grades Frontend Integration (Etapa 5 - Unit Tests)', () => {
       expect(source).toContain("e.key === 'Enter'");
       expect(source).not.toContain('window.confirm');
     });
+
+    it('15. Calificaciones.tsx limpia borradores al cambiar de grupo y protege draftValues con outcome.isSameGroup', () => {
+      const source = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/pages/profesor/Calificaciones.tsx'),
+        'utf-8'
+      );
+
+      const effectStart = source.indexOf('selectedGroupIdRef.current = selectedGroupId');
+      const effectEnd = source.indexOf('[selectedGroupId, loadGroupGrades]');
+      const effectBlock = source.slice(effectStart, effectEnd);
+      expect(effectBlock).toContain('setDraftValues({})');
+
+      const persistStart = source.indexOf('if (outcome.persisted && outcome.saved)');
+      const persistEnd = source.indexOf('else if (outcome.isSameGroup)');
+      const persistBlock = source.slice(persistStart, persistEnd);
+      expect(persistBlock.indexOf('if (outcome.isSameGroup)')).toBeGreaterThan(-1);
+      expect(persistBlock.indexOf('if (outcome.isSameGroup)')).toBeLessThan(
+        persistBlock.indexOf('setDraftValues')
+      );
+    });
   });
 });
