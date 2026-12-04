@@ -3,6 +3,7 @@ import type {
   CapturePartialGradeResponse,
   TeacherAssignedGroup,
   TeacherCareerItem,
+  TeacherGroupGradesResponse,
   TeacherGroupSchedule,
   TeacherProfileResponse,
   UpdateTeacherProfilePayload,
@@ -210,6 +211,117 @@ export function deduplicateTeacherCareers(
     unique.push(career)
   }
   return unique
+}
+
+/**
+ * Resolves the professor's career affiliations subtitle without duplicates.
+ * Prioritizes verified profile affiliations, then falls back to unique careers from
+ * assigned groups or session metadata, handling empty affiliations gracefully.
+ */
+export function resolveTeacherCareersSubtitle(params: {
+  profileCareers: TeacherCareerItem[] | null
+  groups: TeacherAssignedGroup[]
+  fallbackCareerName?: string | null
+}): string {
+  const { profileCareers, groups, fallbackCareerName } = params
+
+  if (profileCareers !== null) {
+    const uniqueProfileCareers = deduplicateTeacherCareers(profileCareers)
+    if (uniqueProfileCareers.length > 0) {
+      return uniqueProfileCareers.map((c) => c.nombre).join(' • ')
+    }
+  }
+
+  const seenGroupCareerIds = new Set<string>()
+  const groupCareerNames: string[] = []
+  for (const grp of groups) {
+    const career = grp.carrera
+    if (!career || !career.carreraId || seenGroupCareerIds.has(career.carreraId)) {
+      continue
+    }
+    seenGroupCareerIds.add(career.carreraId)
+    if (career.nombre && career.nombre.trim()) {
+      groupCareerNames.push(career.nombre.trim())
+    }
+  }
+  if (groupCareerNames.length > 0) {
+    return groupCareerNames.join(' • ')
+  }
+
+  if (fallbackCareerName && fallbackCareerName.trim()) {
+    return fallbackCareerName.trim()
+  }
+
+  return profileCareers !== null
+    ? 'Sin adscripción académica asignada'
+    : 'Adscripción académica institucional'
+}
+
+const GRUPO_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export type ContextualGroupResolution =
+  | { status: 'none' }
+  | { status: 'invalid_format'; rawGrupoId: string }
+  | { status: 'not_assigned'; grupoId: string }
+  | { status: 'matched'; group: TeacherAssignedGroup }
+
+/**
+ * Validates and resolves a `grupoId` URL query parameter strictly against the
+ * professor's authorized groups returned by the backend.
+ */
+export function resolveContextualGroupSelection(
+  rawGrupoId: string | null | undefined,
+  groups: TeacherAssignedGroup[]
+): ContextualGroupResolution {
+  if (!rawGrupoId || rawGrupoId.trim() === '') {
+    return { status: 'none' }
+  }
+
+  const trimmed = rawGrupoId.trim()
+  if (!GRUPO_UUID_REGEX.test(trimmed)) {
+    return { status: 'invalid_format', rawGrupoId: trimmed }
+  }
+
+  const normalized = trimmed.toLowerCase()
+  const matched = groups.find((g) => g.grupoId.toLowerCase() === normalized)
+  if (!matched) {
+    return { status: 'not_assigned', grupoId: trimmed }
+  }
+
+  return { status: 'matched', group: matched }
+}
+
+/**
+ * Determines whether the active grade matrix contains unsaved draft edits that
+ * differ from persisted values and are not currently in flight.
+ */
+export function hasUnsavedGradeDrafts(
+  draftValues: Record<string, string>,
+  groupGrades: TeacherGroupGradesResponse | null,
+  savingCells: Record<string, boolean>
+): boolean {
+  if (!groupGrades) {
+    return Object.keys(draftValues).some((key) => !savingCells[key] && draftValues[key] !== '')
+  }
+
+  for (const [key, rawDraft] of Object.entries(draftValues)) {
+    if (savingCells[key]) continue
+    const sepIdx = key.lastIndexOf(':')
+    if (sepIdx <= 0) continue
+    const inscripcionId = key.slice(0, sepIdx)
+    const numeroParcial = Number(key.slice(sepIdx + 1))
+
+    const student = groupGrades.estudiantes.find((s) => s.inscripcionId === inscripcionId)
+    if (!student) continue
+    const partial = student.parciales.find((p) => p.numeroParcial === numeroParcial)
+    const persistedStr =
+      partial?.valor !== null && partial?.valor !== undefined ? String(partial.valor) : ''
+    if (rawDraft.trim() !== persistedStr) {
+      return true
+    }
+  }
+
+  return false
 }
 
 /**

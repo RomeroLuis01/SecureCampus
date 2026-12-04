@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   Mail,
   Phone,
@@ -151,7 +151,7 @@ export const TeacherProfileView: React.FC<TeacherProfileViewProps> = ({
   const handleSavePhone = async (e: React.FormEvent) => {
     e.preventDefault()
 
-    if (!profile || savingPhoneRef.current) {
+    if (!profile || savingPhoneRef.current || editPhone.trim() === (profile.telefono ?? '').trim()) {
       return
     }
 
@@ -278,12 +278,19 @@ export const TeacherProfileView: React.FC<TeacherProfileViewProps> = ({
       )}
 
       {/* Encabezado Institucional */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-surface-lowest p-6 rounded-lg border border-border shadow-layer-1">
-        <div className="space-y-1">
-          <nav className="flex items-center gap-1.5 text-xs text-secondary-slate">
-            <span>Portal Docente</span>
-            <span>/</span>
-            <span className="text-primary font-semibold">Perfil Institucional</span>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-surface-lowest p-4 sm:p-6 rounded-lg border border-border shadow-layer-1">
+        <div className="space-y-1 min-w-0">
+          <nav aria-label="Ruta de navegación" className="flex flex-wrap items-center gap-1.5 text-xs text-secondary-slate">
+            <Link
+              to="/profesor"
+              className="hover:text-primary hover:underline focus:outline-none focus:ring-2 focus:ring-tertiary focus:ring-offset-1 rounded px-0.5 transition-colors"
+            >
+              Portal Docente
+            </Link>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page" className="text-primary font-semibold">
+              Perfil Institucional
+            </span>
           </nav>
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <h1 className="text-2xl font-bold text-secondary tracking-tight">
@@ -337,43 +344,47 @@ export const TeacherProfileView: React.FC<TeacherProfileViewProps> = ({
               </div>
 
               <div className="pt-4 border-t border-border-subtle text-left space-y-3 text-xs">
-                <div>
-                  <div className="flex items-center justify-between text-[11px] text-secondary-slate mb-0.5">
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-secondary-slate mb-0.5">
                     <span>Nombre completo</span>
-                    <span className="inline-flex items-center gap-1 text-secondary-muted">
+                    <span className="inline-flex items-center gap-1 text-secondary-muted shrink-0">
                       <Lock className="w-3 h-3" /> Solo lectura
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 text-secondary font-medium">
-                    <UserCheck className="w-4 h-4 text-primary shrink-0" />
-                    <span>{profile.nombreCompleto}</span>
+                  <div className="flex items-start gap-2 text-secondary font-medium min-w-0">
+                    <UserCheck className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                    <span className="min-w-0 break-words whitespace-normal leading-snug">
+                      {profile.nombreCompleto}
+                    </span>
                   </div>
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between text-[11px] text-secondary-slate mb-0.5">
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-secondary-slate mb-0.5">
                     <span>Correo institucional</span>
-                    <span className="inline-flex items-center gap-1 text-secondary-muted">
+                    <span className="inline-flex items-center gap-1 text-secondary-muted shrink-0">
                       <Lock className="w-3 h-3" /> Solo lectura
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 text-secondary font-medium">
-                    <Mail className="w-4 h-4 text-primary shrink-0" />
-                    <span className="truncate">{profile.correo}</span>
+                  <div className="flex items-start gap-2 text-secondary font-medium min-w-0">
+                    <Mail className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                    <span className="min-w-0 break-all whitespace-normal leading-snug">
+                      {profile.correo}
+                    </span>
                   </div>
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between text-[11px] text-secondary-slate mb-0.5">
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-secondary-slate mb-0.5">
                     <span>Teléfono de contacto actual</span>
-                    <span className="text-primary font-medium">Editable</span>
+                    <span className="text-primary font-medium shrink-0">Editable</span>
                   </div>
-                  <div className="flex items-center gap-2 text-secondary font-medium">
-                    <Phone className="w-4 h-4 text-primary shrink-0" />
+                  <div className="flex items-start gap-2 text-secondary font-medium min-w-0">
+                    <Phone className="w-4 h-4 text-primary shrink-0 mt-0.5" />
                     <span
                       className={
                         profile.telefono
-                          ? 'text-secondary font-mono'
+                          ? 'text-secondary font-mono min-w-0 break-all whitespace-normal'
                           : 'text-secondary-slate italic'
                       }
                       data-testid="teacher-current-phone"
@@ -487,7 +498,7 @@ export const TeacherProfileView: React.FC<TeacherProfileViewProps> = ({
                     size="md"
                     type="submit"
                     isLoading={isSavingPhone}
-                    disabled={isSavingPhone}
+                    disabled={isSavingPhone || isPhoneUnchanged}
                     leftIcon={!isSavingPhone ? <Save className="w-4 h-4 shrink-0" /> : undefined}
                   >
                     {isSavingPhone ? 'Guardando...' : 'Guardar Teléfono'}
@@ -562,13 +573,13 @@ export const TeacherProfileView: React.FC<TeacherProfileViewProps> = ({
                     {uniqueCareers.map((career) => (
                       <div
                         key={career.carreraId}
-                        className="p-3.5 bg-surface-lowest flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                        className="p-3.5 bg-surface-lowest flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
                           <span className="font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded text-[11px] shrink-0">
                             {career.codigo}
                           </span>
-                          <span className="font-semibold text-secondary truncate">
+                          <span className="font-semibold text-secondary min-w-0 break-words whitespace-normal leading-snug">
                             {career.nombre}
                           </span>
                         </div>

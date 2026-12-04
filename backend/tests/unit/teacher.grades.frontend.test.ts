@@ -13,6 +13,7 @@ import {
 import { AuthApiError } from '../../../src/services/authClient.js';
 import {
   executePartialGradeSave,
+  hasUnsavedGradeDrafts,
   validatePartialGradeInput,
 } from '../../../src/pages/profesor/teacherViewHelpers.js';
 
@@ -416,6 +417,57 @@ describe('Teacher Grades Frontend Integration (Etapa 5 - Unit Tests)', () => {
       expect(source).toContain('isLoadingGrades && !groupGrades');
       expect(source).toContain('step="0.01"');
       expect(source).not.toContain('step="any"');
+    });
+
+    it('13. hasUnsavedGradeDrafts detecta borradores reales e ignora coincidencias o celdas guardándose', () => {
+      const mockGrades = {
+        grupoId: 'g-1',
+        claveGrupo: 'G1',
+        numeroParciales: 2,
+        estudiantes: [
+          {
+            inscripcionId: 'insc-1',
+            alumnoId: 'al-1',
+            matricula: 'A001',
+            nombreCompleto: 'Alumno Uno',
+            numeroParcialesConfigurados: 2,
+            calificacionFinal: null,
+            estadoCalificacion: 'PENDIENTE' as const,
+            estadoAprobacion: 'PENDIENTE' as const,
+            parciales: [
+              { numeroParcial: 1, valor: 85, estado: 'CAPTURADA' as const },
+              { numeroParcial: 2, valor: null, estado: 'PENDIENTE' as const },
+            ],
+          },
+        ],
+      };
+
+      expect(hasUnsavedGradeDrafts({}, mockGrades, {})).toBe(false);
+      expect(hasUnsavedGradeDrafts({ 'insc-1:1': '85', 'insc-1:2': '   ' }, mockGrades, {})).toBe(false);
+      expect(hasUnsavedGradeDrafts({ 'insc-1:1': ' 85 ' }, mockGrades, {})).toBe(false);
+      expect(hasUnsavedGradeDrafts({ 'insc-1:1': '90' }, mockGrades, {})).toBe(true);
+      expect(hasUnsavedGradeDrafts({ 'insc-1:2': '77.5' }, mockGrades, {})).toBe(true);
+      // Celdas en guardado activo (savingCells) no bloquean el cambio de grupo
+      expect(hasUnsavedGradeDrafts({ 'insc-1:2': '77.5' }, mockGrades, { 'insc-1:2': true })).toBe(false);
+      // Si no hay groupGrades cargado pero existen borradores no vacíos, sí reporta cambios pendientes
+      expect(hasUnsavedGradeDrafts({ 'insc-1:1': '88' }, null, {})).toBe(true);
+      expect(hasUnsavedGradeDrafts({ 'insc-1:1': '' }, null, {})).toBe(false);
+    });
+
+    it('14. Calificaciones.tsx incorpora selección contextual URL, modal de borradores, Enter y bloqueo de rueda sin window.confirm', () => {
+      const source = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/pages/profesor/Calificaciones.tsx'),
+        'utf-8'
+      );
+
+      expect(source).toContain('useSearchParams');
+      expect(source).toContain('resolveContextualGroupSelection');
+      expect(source).toContain('hasUnsavedGradeDrafts');
+      expect(source).toContain('invalid-grades-group-notice');
+      expect(source).toContain('unsaved-drafts-badge');
+      expect(source).toContain('onWheel');
+      expect(source).toContain("e.key === 'Enter'");
+      expect(source).not.toContain('window.confirm');
     });
   });
 });
