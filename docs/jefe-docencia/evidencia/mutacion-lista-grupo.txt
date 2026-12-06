@@ -1,0 +1,25 @@
+Pruebas de mutación — Lista de grupo descargable (2026-12-05)
+Cada mutante introduce un error a propósito; MUERTO = alguna prueba lo detectó.
+
+MUERTO [Quitar permiso calificaciones.leer.carrera]
+MUERTO [Quitar validación de rol]
+MUERTO [Aceptar parámetros extra (carreraId)]
+MUERTO [Quitar Cache-Control no-store]
+MUERTO [Descarga sin auditoría obligatoria (falla abierta)]
+MUERTO [No auditar intentos IDOR]
+MUERTO [Content-Disposition inline]
+MUERTO [Quitar filtro de carrera en alumnos (defensa en profundidad)]
+MUERTO [Incluir parciales no capturados]
+MUERTO [CSV sin neutralizar fórmulas]
+MUERTO [CSV sin duplicar comillas]
+MUERTO [Final pendiente mostrada como 0]
+MUERTO [Ocultar parciales capturados fuera del número actual]
+MUERTO [Nombre de archivo sin sanitizar]
+MUERTO [Datos personales en la bitácora]
+MUERTO [Quitar el 403 por ámbito en el detalle de grupo]
+MUERTO [Cliente sin cookie de sesión]
+MUERTO [Cliente sin codificar el ID]
+MUERTO [Cliente acepta cualquier nombre de archivo]
+MUERTO [Botón visible solo con grupos.leer]
+
+Resultado: 20/20 mutantes detectados

@@ -3,8 +3,8 @@
 ┌─────────────┐
 │ Scan Status │
 └─────────────┘
-  Scanning 84 files tracked by git with 7 Code rules:
-  Scanning 83 files with 7 ts rules.
+  Scanning 88 files tracked by git with 7 Code rules:
+  Scanning 87 files with 7 ts rules.
                   
                   
 ┌────────────────┐
@@ -27,8 +27,8 @@
 ✅ Scan completed successfully.
  • Findings: 1 (1 blocking)
  • Rules run: 7
- • Targets scanned: 83
+ • Targets scanned: 87
  • Parsed lines: ~100.0%
  • Scan was limited to files tracked by git
  • For a detailed list of skipped files and lines, run semgrep with the --verbose flag
-Ran 7 rules on 83 files: 1 finding.
+Ran 7 rules on 87 files: 1 finding.

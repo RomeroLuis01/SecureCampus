@@ -192,3 +192,21 @@ export function alumnoEstadoBadge(estado: JefeAlumnoEstado): BadgeVariant {
 export function puedeRetirarse(estado: JefeInscripcionEstado): boolean {
   return estado === 'INSCRITO'
 }
+
+/** Indica si la sesión tiene los permisos que el servidor exige para descargar la lista de un grupo. */
+export function puedeDescargarLista(permisos: readonly string[] | null | undefined): boolean {
+  return !!permisos && permisos.includes('grupos.leer') && permisos.includes('calificaciones.leer.carrera')
+}
+
+/** Guarda un archivo descargado en el equipo del usuario y libera la URL temporal. */
+export function guardarArchivo(blob: Blob, nombreArchivo: string): void {
+  const url = URL.createObjectURL(blob)
+  const enlace = document.createElement('a')
+  enlace.href = url
+  enlace.download = nombreArchivo
+  enlace.rel = 'noopener'
+  document.body.appendChild(enlace)
+  enlace.click()
+  enlace.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}

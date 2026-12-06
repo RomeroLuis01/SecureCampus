@@ -945,3 +945,36 @@ export function retirarJefeInscripcion(grupoId: string, inscripcionId: string): 
     'Error al retirar al alumno'
   );
 }
+
+// ---------------------------------------------------------------------------
+// Lista de grupo descargable (CSV)
+// ---------------------------------------------------------------------------
+
+export interface ArchivoDescargado {
+  blob: Blob;
+  nombreArchivo: string;
+}
+
+/** Permiso de solo lectura que exige el servidor para descargar la lista (además de grupos.leer). */
+export const PERMISO_LISTA_GRUPO = 'calificaciones.leer.carrera';
+
+/**
+ * Descarga la lista del grupo (alumnos, profesor titular, horario y calificaciones) como CSV.
+ * El nombre del archivo solo se toma de la cabecera si trae caracteres seguros.
+ */
+export async function descargarJefeListaGrupo(grupoId: string): Promise<ArchivoDescargado> {
+  const response = await fetch(`${API_BASE}/jefe/grupos/${seg(grupoId)}/lista`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    return parseAcademicResponse<never>(
+      response,
+      'Error al descargar la lista del grupo',
+      'Acceso denegado: no tiene autorización para descargar la lista de este grupo'
+    );
+  }
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const match = /filename="([A-Za-z0-9_.-]{1,80})"/.exec(disposition);
+  return { blob: await response.blob(), nombreArchivo: match?.[1] ?? 'lista_grupo.csv' };
+}
