@@ -515,6 +515,8 @@ describe('Fase 4 — Gestión académica del Jefe de Carrera', () => {
         { ...ok, semestre: 13 },
         { ...ok, nombre: 'ab' },
         { ...ok, estado: 'INACTIVA' },
+        { ...ok, nombre: 'Redes\u0000' },
+        { ...ok, descripcion: 'texto\u0000' },
       ]) {
         expectClientError(await alta(bad), 400);
       }

@@ -198,7 +198,12 @@ const solicitudIdSchema = z.string().uuid();
 const resolverSolicitudSchema = z
   .object({
     estado: z.enum(['EN_REVISION', 'APROBADA', 'RECHAZADA'], { error: 'Estado destino no permitido' }),
-    notas: z.string().trim().max(1000, 'La nota no puede exceder 1000 caracteres').optional(),
+    notas: z
+      .string()
+      .trim()
+      .max(1000, 'La nota no puede exceder 1000 caracteres')
+      .refine((v) => !v.includes('\u0000'), 'La nota contiene caracteres no válidos')
+      .optional(),
   })
   .strict()
   .superRefine((data, ctx) => {

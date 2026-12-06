@@ -358,6 +358,8 @@ describe('Fase 3 — Solicitudes del Jefe de Carrera', () => {
     it('17. Nota de más de 1000 caracteres: 400', async () => {
       const tx = vi.spyOn(db, 'withUserTransaction');
       expectClientError(await patch({ estado: 'APROBADA', notas: 'a'.repeat(1001) }), 400);
+      // Byte nulo: PostgreSQL lo rechazaría con 500; se corta antes con 400.
+      expectClientError(await patch({ estado: 'APROBADA', notas: 'Aprobada\u0000' }), 400);
       expect(tx).not.toHaveBeenCalled();
     });
 

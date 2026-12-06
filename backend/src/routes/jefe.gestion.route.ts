@@ -107,8 +107,18 @@ const materiaSchema = z
       .trim()
       .toUpperCase()
       .regex(/^[A-Z0-9][A-Z0-9-]{1,29}$/, 'Código inválido: use de 2 a 30 letras, números o guiones (ej. GE-502)'),
-    nombre: z.string().trim().min(3, 'El nombre debe tener al menos 3 caracteres').max(200),
-    descripcion: z.string().trim().max(1000).optional(),
+    nombre: z
+      .string()
+      .trim()
+      .min(3, 'El nombre debe tener al menos 3 caracteres')
+      .max(200)
+      .refine((v) => !v.includes('\u0000'), 'El nombre contiene caracteres no válidos'),
+    descripcion: z
+      .string()
+      .trim()
+      .max(1000)
+      .refine((v) => !v.includes('\u0000'), 'La descripción contiene caracteres no válidos')
+      .optional(),
     creditos: z.number().int('Créditos inválidos').min(1, 'Mínimo 1 crédito').max(20, 'Máximo 20 créditos'),
     semestre: z.number().int('Semestre inválido').min(1, 'Semestre entre 1 y 12').max(12, 'Semestre entre 1 y 12').nullable().optional(),
     esObligatoria: z.boolean().optional(),
