@@ -240,6 +240,142 @@ export async function getStudentGrades(): Promise<StudentGradesResponse> {
   return data as StudentGradesResponse;
 }
 
+export interface StudentCareerInfo {
+  carreraId: string;
+  codigo: string;
+  nombre: string;
+  fechaInicio: string;
+}
+
+export interface StudentPeriodInfo {
+  periodoAcademicoId: string;
+  codigo: string;
+  nombre: string;
+  fechaInicio: string;
+  fechaFin: string;
+  estado: 'PLANEADO' | 'ACTIVO' | 'CERRADO' | 'CANCELADO';
+}
+
+export interface StudentProfileResponse {
+  nombreCompleto: string;
+  correo: string;
+  telefono: string | null;
+  matricula: string;
+  fechaIngreso: string | null;
+  estado: 'ACTIVO' | 'INACTIVO' | 'EGRESADO' | 'BAJA';
+  carreraActual: StudentCareerInfo | null;
+  periodoActual: StudentPeriodInfo | null;
+}
+
+export interface UpdateStudentProfilePayload {
+  telefono: string;
+}
+
+export interface StudentGroupSchedule {
+  diaSemana: number;
+  nombreDia: string;
+  horaInicio: string;
+  horaFin: string;
+  aula: string | null;
+}
+
+export interface StudentDashboardSubject {
+  inscripcionId: string;
+  grupoId: string;
+  claveGrupo: string;
+  codigo: string;
+  asignatura: string;
+  creditos: number;
+  semestre: number | null;
+  profesor: string;
+  numeroParciales: number;
+  estadoInscripcion: 'INSCRITO' | 'COMPLETADA';
+  calificacionFinal: number | null;
+  estadoCalificacion: 'PENDIENTE' | 'CAPTURADA';
+  estadoAprobacion: 'APROBADA' | 'REPROBADA' | 'PENDIENTE';
+  horarios: StudentGroupSchedule[];
+}
+
+export interface StudentDashboardResponse {
+  estudiante: {
+    nombreCompleto: string;
+    correo: string;
+    matricula: string;
+    fechaIngreso: string | null;
+    estado: 'ACTIVO' | 'INACTIVO' | 'EGRESADO' | 'BAJA';
+  };
+  carreraActual: StudentCareerInfo | null;
+  periodoActual: StudentPeriodInfo | null;
+  materiasActuales: StudentDashboardSubject[];
+  resumen: {
+    totalMateriasActivas: number;
+    creditosInscritos: number;
+    creditosAprobadosAcumulados: number;
+    totalMateriasCursadas: number;
+    promedioGeneral: number | null;
+  };
+}
+
+/**
+ * Consulta el perfil personal y académico real del estudiante autenticado.
+ */
+export async function getStudentProfile(): Promise<StudentProfileResponse> {
+  const response = await fetch(`${API_BASE}/estudiante/perfil`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+
+  return parseAcademicResponse<StudentProfileResponse>(
+    response,
+    'Error al consultar el perfil del estudiante',
+    'Acceso denegado: no tiene autorización para consultar este perfil'
+  );
+}
+
+/**
+ * Actualiza únicamente el teléfono de contacto del estudiante autenticado.
+ */
+export async function updateStudentProfile(
+  payload: UpdateStudentProfilePayload
+): Promise<StudentProfileResponse> {
+  const isBrowser = typeof window !== 'undefined' && typeof window.document !== 'undefined';
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (!isBrowser && typeof window !== 'undefined' && window.location?.origin) {
+    headers['Origin'] = window.location.origin;
+  }
+
+  const response = await fetch(`${API_BASE}/estudiante/perfil`, {
+    method: 'PATCH',
+    headers,
+    credentials: 'include',
+    body: JSON.stringify({ telefono: payload.telefono }),
+  });
+
+  return parseAcademicResponse<StudentProfileResponse>(
+    response,
+    'Error al actualizar el teléfono de contacto',
+    'Acceso denegado: no tiene autorización para actualizar este perfil'
+  );
+}
+
+/**
+ * Consulta el dashboard del estudiante con periodo activo, materias inscritas y horarios reales.
+ */
+export async function getStudentDashboard(): Promise<StudentDashboardResponse> {
+  const response = await fetch(`${API_BASE}/estudiante/dashboard`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+
+  return parseAcademicResponse<StudentDashboardResponse>(
+    response,
+    'Error al consultar el resumen académico del estudiante',
+    'Acceso denegado: no tiene autorización para consultar este dashboard'
+  );
+}
+
 /**
  * Checks the authenticated student's authoritative academic standing and request eligibility.
  */
