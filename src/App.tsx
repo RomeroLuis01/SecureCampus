@@ -24,6 +24,7 @@ import {
   JefeSolicitudesView,
   JefeAlumnosView,
 } from './pages/jefe_carrera'
+import { NotFound } from './pages/NotFound'
 
 export default function App() {
   return (
@@ -41,6 +42,7 @@ export default function App() {
             <Route path="perfil" element={<StudentProfileView />} />
             <Route path="calificaciones" element={<StudentGradesView />} />
             <Route path="solicitudes" element={<StudentRequestsView />} />
+            <Route path="*" element={<NotFound embedded />} />
           </Route>
         </Route>
 
@@ -51,6 +53,7 @@ export default function App() {
             <Route path="perfil" element={<TeacherProfileView />} />
             <Route path="grupos" element={<TeacherGroupsView />} />
             <Route path="calificaciones" element={<TeacherGradesView />} />
+            <Route path="*" element={<NotFound embedded />} />
           </Route>
         </Route>
 
@@ -63,6 +66,7 @@ export default function App() {
             <Route path="alumnos" element={<JefeAlumnosView />} />
             <Route path="solicitudes" element={<JefeSolicitudesView />} />
             <Route path="perfil" element={<JefeProfileView />} />
+            <Route path="*" element={<NotFound embedded />} />
           </Route>
         </Route>
 
@@ -73,12 +77,13 @@ export default function App() {
             <Route path="usuarios" element={<AdminDashboard />} />
             <Route path="auditoria" element={<AdminDashboard />} />
             <Route path="sistema" element={<AdminDashboard />} />
+            <Route path="*" element={<NotFound embedded />} />
           </Route>
         </Route>
 
-        {/* Rutas desconocidas y raíz: Redirigir a inicio */}
+        {/* Raíz y rutas globales desconocidas */}
         <Route path="/" element={<Navigate to="/login" replace />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </AuthProvider>
   )

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { Outlet, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard,
@@ -22,21 +22,47 @@ export interface DashboardLayoutProps {
 }
 
 export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ role = 'estudiante' }) => {
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    return window.innerWidth >= 768 && window.innerWidth < 1280
+  })
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const navigate = useNavigate()
   const { user, logout } = useAuth()
 
+  useEffect(() => {
+    const handleResize = () => {
+      const width = window.innerWidth
+      if (width < 768) {
+        setCollapsed(false)
+      } else if (width < 1280) {
+        setCollapsed(true)
+        setIsMobileMenuOpen(false)
+      } else {
+        setCollapsed(false)
+        setIsMobileMenuOpen(false)
+      }
+    }
+    window.addEventListener('resize', handleResize)
+    return () => window.removeEventListener('resize', handleResize)
+  }, [])
+
   // Navegación según el rol activo
-  const navigationByRole: Record<string, { roleName: string; roleTitle: string; items: NavItem[] }> = {
+  const navigationByRole: Record<
+    string,
+    { roleName: string; roleTitle: string; profilePath?: string; items: NavItem[] }
+  > = {
     estudiante: {
       roleName: 'ESTUDIANTE',
       roleTitle: 'Portal del Alumno',
+      profilePath: '/estudiante/perfil',
       items: [
         {
           label: 'Inicio y Resumen',
           to: '/estudiante',
+          exact: true,
           icon: <LayoutDashboard className="w-4 h-4" />,
         },
         {
@@ -66,6 +92,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ role = 'estudi
         {
           label: 'Panel Administrativo',
           to: '/admin',
+          exact: true,
           icon: <LayoutDashboard className="w-4 h-4" />,
         },
         {
@@ -89,10 +116,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ role = 'estudi
     profesor: {
       roleName: 'PROFESOR',
       roleTitle: 'Portal Docente',
+      profilePath: '/profesor/perfil',
       items: [
         {
           label: 'Inicio y Resumen',
           to: '/profesor',
+          exact: true,
           icon: <LayoutDashboard className="w-4 h-4" />,
         },
         {
@@ -104,23 +133,23 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ role = 'estudi
           label: 'Mis Grupos Asignados',
           to: '/profesor/grupos',
           icon: <BookOpen className="w-4 h-4" />,
-          badge: 3,
         },
         {
           label: 'Captura de Calificaciones',
           to: '/profesor/calificaciones',
           icon: <GraduationCap className="w-4 h-4" />,
-          badge: '2026-B',
         },
       ],
     },
     jefe_carrera: {
       roleName: 'JEFE DE CARRERA',
       roleTitle: 'Gestión Curricular',
+      profilePath: '/jefe_carrera/perfil',
       items: [
         {
           label: 'Inicio y Resumen',
           to: '/jefe_carrera',
+          exact: true,
           icon: <LayoutDashboard className="w-4 h-4" />,
         },
         {
@@ -204,6 +233,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ role = 'estudi
         navItems={currentConfig.items}
         isCollapsed={collapsed}
         onToggleCollapse={() => setCollapsed(!collapsed)}
+        isMobileOpen={isMobileMenuOpen}
+        onCloseMobile={() => setIsMobileMenuOpen(false)}
         onLogout={() => handleLogout(false)}
         isLoggingOut={isLoggingOut}
         footerAction={
@@ -220,13 +251,14 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ role = 'estudi
           userName={user?.nombreCompleto || 'Usuario Institucional'}
           userEmail={user?.correo || 'usuario@securecampus.edu'}
           userRole={currentConfig.roleName}
-          term="Periodo 2026-B"
-          onSearch={(query) => console.log('Búsqueda:', query)}
+          portalTitle={currentConfig.roleTitle}
+          profilePath={currentConfig.profilePath}
+          onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
           onLogout={() => handleLogout(false)}
           isLoggingOut={isLoggingOut}
         />
 
-        <main className="flex-1 p-6 md:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto min-w-0">
           {/* Alerta de Contingencia si falla la revocación remota en el servidor */}
           {logoutError && (
             <div

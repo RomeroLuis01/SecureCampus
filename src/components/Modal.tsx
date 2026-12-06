@@ -71,14 +71,14 @@ export const Modal: React.FC<ModalProps> = ({
         {/* Encabezado */}
         {(title || description) && (
           <div className="px-6 py-4 border-b border-border-subtle flex items-start justify-between gap-4 bg-surface-lowest">
-            <div>
+            <div className="min-w-0 flex-1">
               {title && (
-                <h3 className="text-base font-semibold text-secondary tracking-tight">
+                <h3 className="text-base font-semibold text-secondary tracking-tight break-words">
                   {title}
                 </h3>
               )}
               {description && (
-                <p className="text-xs text-secondary-slate mt-0.5">
+                <p className="text-xs text-secondary-slate mt-0.5 break-words">
                   {description}
                 </p>
               )}
@@ -104,7 +104,7 @@ export const Modal: React.FC<ModalProps> = ({
 
         {/* Pie de Modal */}
         {footer && (
-          <div className="px-6 py-3.5 bg-surface-canvas border-t border-border-subtle flex items-center justify-end gap-2.5">
+          <div className="px-6 py-3.5 bg-surface-canvas border-t border-border-subtle flex flex-wrap items-center justify-end gap-2.5">
             {footer}
           </div>
         )}
