@@ -321,6 +321,90 @@ test.describe.serial('E2E Módulo Profesor — SecureCampus (securecampus_test)'
     await context.close();
   });
 
+  test('C2. Grupos: selección contextual (?grupoId), recarga, UUID inválido/ajeno y navegación atrás/adelante', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const tracker = attachRuntimeErrorTracker(page);
+
+    let foreignApiRequests = 0;
+    page.on('request', (req) => {
+      if (req.url().includes('/api/') && req.url().includes(dataset.grupoAjeno.grupoId)) {
+        foreignApiRequests += 1;
+      }
+    });
+
+    await uiLogin(page, dataset.profMain.correo, dataset.password);
+    await expect(page).toHaveURL(/\/profesor$/);
+
+    // 1. Navegar desde Dashboard -> "Ver Alumnos" del Grupo 2
+    await page.locator(`a[href="/profesor/grupos?grupoId=${dataset.grupo2.grupoId}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/profesor/grupos\\?grupoId=${dataset.grupo2.grupoId}$`));
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(dataset.grupo2.alumnoOnlyG2Matricula)).toBeVisible();
+    await expect(dialog.getByText(dataset.grupo1.alumno2Matricula)).toHaveCount(0);
+    await expect(page.getByTestId(`teacher-group-card-${dataset.grupo2.grupoId}`)).toHaveAttribute(
+      'data-selected',
+      'true'
+    );
+
+    // 2. Recarga del navegador conserva el ?grupoId y vuelve a abrir la lista del Grupo 2
+    await page.reload();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(dataset.grupo2.alumnoOnlyG2Matricula)).toBeVisible();
+
+    await dialog.getByRole('button', { name: 'Cerrar', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/\/profesor\/grupos$/);
+
+    // 3. Selección manual de Grupo 1 + atrás/adelante del navegador
+    const g1Card = page.getByTestId(`teacher-group-card-${dataset.grupo1.grupoId}`);
+    await g1Card.getByRole('button', { name: /Ver Lista/i }).click();
+    await expect(page).toHaveURL(new RegExp(`/profesor/grupos\\?grupoId=${dataset.grupo1.grupoId}$`));
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(dataset.grupo1.alumno2Matricula)).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/profesor\/grupos$/);
+    await expect(dialog).toBeHidden();
+
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`/profesor/grupos\\?grupoId=${dataset.grupo1.grupoId}$`));
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(dataset.grupo1.alumno2Matricula)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cerrar', exact: true }).click();
+
+    // 4. UUID con formato inválido -> aviso controlado sin modal ni error de consola
+    await page.goto('/profesor/grupos?grupoId=formato-invalido');
+    await expect(page.getByTestId('invalid-group-notice')).toBeVisible();
+    await expect(page.getByTestId('invalid-group-notice')).toContainText(/formato válido/i);
+    await expect(dialog).toBeHidden();
+
+    // 5. UUID válido pero ajeno al profesor -> aviso controlado y 0 peticiones API al grupo ajeno
+    await page.goto(`/profesor/grupos?grupoId=${dataset.grupoAjeno.grupoId}`);
+    await expect(page.getByTestId('invalid-group-notice')).toBeVisible();
+    await expect(page.getByTestId('invalid-group-notice')).toContainText(/no corresponde a sus grupos asignados/i);
+    await expect(dialog).toBeHidden();
+    expect(foreignApiRequests).toBe(0);
+
+    // Limpiar filtro y abrir manualmente grupo vacío
+    await page.getByRole('button', { name: /Ver todos los grupos/i }).click();
+    await expect(page.getByTestId('invalid-group-notice')).toBeHidden();
+    await page
+      .getByTestId(`teacher-group-card-${dataset.grupoVacio.grupoId}`)
+      .getByRole('button', { name: /Ver Lista/i })
+      .click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('Este grupo no tiene alumnos inscritos actualmente.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cerrar', exact: true }).click();
+
+    tracker.assertClean();
+    await context.close();
+  });
+
   // ---------------------------------------------------------------------------
   // GRUPO D: Captura y consulta de calificaciones
   // ---------------------------------------------------------------------------
@@ -491,13 +575,218 @@ test.describe.serial('E2E Módulo Profesor — SecureCampus (securecampus_test)'
 
     // Cambiar de grupo antes de que termine el POST
     await groupSelect.selectOption(dataset.grupo2.grupoId);
+    await expect(page.getByTestId('unsaved-drafts-badge')).toHaveCount(0);
     await expect(page.locator('tr', { hasText: dataset.grupo2.alumnoOnlyG2Matricula })).toBeVisible();
 
     releaseStalePost();
     // Esperamos un breve instante y verificamos que seguimos mostrando grupo 2 (sin mezcla ni sobrescritura)
     await expect(groupSelect).toHaveValue(dataset.grupo2.grupoId);
+    await expect(page.getByTestId('unsaved-drafts-badge')).toHaveCount(0);
     await expect(page.locator('tr', { hasText: dataset.grupo2.alumnoOnlyG2Matricula })).toBeVisible();
     await expect(page.locator('tr', { hasText: dataset.grupo1.alumno2Matricula })).toHaveCount(0);
+
+    tracker.assertClean();
+    await context.close();
+  });
+
+  test('D2. Calificaciones contextual (?grupoId), protección de borradores, Enter, rueda del ratón e historial', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const tracker = attachRuntimeErrorTracker(page);
+
+    const apiRequests: string[] = [];
+    page.on('request', (req) => {
+      if (req.url().includes('/api/')) {
+        const url = new URL(req.url());
+        apiRequests.push(`${req.method()} ${url.pathname}${url.search}`);
+      }
+    });
+
+    await uiLogin(page, dataset.profMain.correo, dataset.password);
+    await expect(page).toHaveURL(/\/profesor$/);
+
+    // 1. Navegación contextual desde Grupos -> botón Evaluar de grupo2
+    await page.goto('/profesor/grupos');
+    const evaluarGrupo2Link = page
+      .locator(`a[href="/profesor/calificaciones?grupoId=${dataset.grupo2.grupoId}"]`)
+      .first();
+    await expect(evaluarGrupo2Link).toBeVisible();
+    await evaluarGrupo2Link.click();
+
+    await expect(page).toHaveURL(new RegExp(`/profesor/calificaciones\\?grupoId=${dataset.grupo2.grupoId}`));
+    const groupSelect = page.getByLabel('Seleccionar grupo');
+    await expect(groupSelect).toHaveValue(dataset.grupo2.grupoId);
+    await expect(page.locator('tr', { hasText: dataset.grupo2.alumnoOnlyG2Matricula })).toBeVisible();
+
+    // 2. Recarga F5 conserva grupo2 y URL contextual
+    await page.reload();
+    await expect(page).toHaveURL(new RegExp(`grupoId=${dataset.grupo2.grupoId}`));
+    await expect(groupSelect).toHaveValue(dataset.grupo2.grupoId);
+    await expect(page.locator('tr', { hasText: dataset.grupo2.alumnoOnlyG2Matricula })).toBeVisible();
+
+    // 3. Protección de borradores al cambiar de grupo: cancelar y confirmar
+    const p1InputG2 = page.locator('input[type="number"][aria-label^="Parcial 1 de "]').first();
+    const initialValG2 = await p1InputG2.inputValue();
+    await p1InputG2.fill('92.5');
+    await expect(page.getByTestId('unsaved-drafts-badge')).toBeVisible();
+
+    await groupSelect.selectOption(dataset.grupo1.grupoId);
+    const modal = page.getByRole('dialog');
+    await expect(modal).toBeVisible();
+
+    // Cancelar mantiene grupo2 y conserva el borrador
+    await modal.getByRole('button', { name: /Permanecer en este grupo/i }).click();
+    await expect(modal).toBeHidden();
+    await expect(groupSelect).toHaveValue(dataset.grupo2.grupoId);
+    await expect(p1InputG2).toHaveValue('92.5');
+    await expect(page).toHaveURL(new RegExp(`grupoId=${dataset.grupo2.grupoId}`));
+
+    // Confirmar descarta borrador y cambia a grupo1
+    await groupSelect.selectOption(dataset.grupo1.grupoId);
+    await expect(modal).toBeVisible();
+    await modal.getByRole('button', { name: /Descartar cambios y cambiar/i }).click();
+    await expect(modal).toBeHidden();
+    await expect(groupSelect).toHaveValue(dataset.grupo1.grupoId);
+    await expect(page).toHaveURL(new RegExp(`grupoId=${dataset.grupo1.grupoId}`));
+    await expect(page.locator('tr', { hasText: dataset.grupo1.alumno2Matricula })).toBeVisible();
+    await expect(page.getByTestId('unsaved-drafts-badge')).toHaveCount(0);
+
+    // Regresar sin borradores no muestra modal
+    await groupSelect.selectOption(dataset.grupo2.grupoId);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('tr', { hasText: dataset.grupo2.alumnoOnlyG2Matricula })).toBeVisible();
+    await expect(p1InputG2).toHaveValue(initialValG2);
+
+    // 4. Rueda del ratón no modifica calificación ni provoca pérdida de foco inconsistente
+    await p1InputG2.click();
+    await p1InputG2.fill('89.25');
+    const box = await p1InputG2.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    await page.mouse.wheel(0, -300);
+    await expect(p1InputG2).toHaveValue('89.25');
+
+    // 5. Envío único con tecla Enter
+    const savesBeforeEnter = apiRequests.filter((r) => r.startsWith('PUT ') || r.startsWith('POST ')).length;
+    await p1InputG2.focus();
+    await p1InputG2.press('Enter');
+    await expect(page.getByText(/Parcial 1 guardado \(89\.25\)/)).toBeVisible();
+    const savesAfterEnter = apiRequests.filter((r) => r.startsWith('PUT ') || r.startsWith('POST ')).length;
+    expect(savesAfterEnter).toBe(savesBeforeEnter + 1);
+    await expect(page.getByTestId('unsaved-drafts-badge')).toHaveCount(0);
+
+    // 6. Historial atrás / adelante coherente
+    await page.goBack();
+    await expect(groupSelect).toHaveValue(dataset.grupo1.grupoId);
+    await expect(page.locator('tr', { hasText: dataset.grupo1.alumno2Matricula })).toBeVisible();
+    await page.goForward();
+    await expect(groupSelect).toHaveValue(dataset.grupo2.grupoId);
+    await expect(page.locator('tr', { hasText: dataset.grupo2.alumnoOnlyG2Matricula })).toBeVisible();
+
+    // 7. Parámetro ?grupoId inválido y ?grupoId ajeno no consultan el backend para esos IDs
+    const invalidStartIdx = apiRequests.length;
+    await page.goto('/profesor/calificaciones?grupoId=no-es-uuid');
+    await expect(page.getByTestId('invalid-grades-group-notice')).toBeVisible();
+    expect(apiRequests.slice(invalidStartIdx).some((r) => r.includes('no-es-uuid'))).toBe(false);
+
+    const foreignStartIdx = apiRequests.length;
+    await page.goto(`/profesor/calificaciones?grupoId=${dataset.grupoAjeno.grupoId}`);
+    await expect(page.getByTestId('invalid-grades-group-notice')).toBeVisible();
+    expect(apiRequests.slice(foreignStartIdx).some((r) => r.includes(dataset.grupoAjeno.grupoId))).toBe(false);
+
+    await page.getByRole('button', { name: /Seleccionar grupo disponible/i }).click();
+    await expect(page.getByTestId('invalid-grades-group-notice')).toHaveCount(0);
+    await expect(groupSelect).not.toHaveValue('');
+
+    // 8. Regresión de concurrencia: fallo tardío del POST de grupo1 mientras GET de grupo2 sigue en vuelo no filtra badge ni error
+    await groupSelect.selectOption(dataset.grupo1.grupoId);
+    await expect(page.locator('tr', { hasText: dataset.grupo1.alumno2Matricula })).toBeVisible();
+
+    let releaseLatePost!: () => void;
+    let releaseLateGet2!: () => void;
+    let latePostStarted!: () => void;
+    let lateGet2Started!: () => void;
+    const latePostStartedPromise = new Promise<void>((res) => {
+      latePostStarted = res;
+    });
+    const lateGet2StartedPromise = new Promise<void>((res) => {
+      lateGet2Started = res;
+    });
+
+    const latePostUrl = `**/api/v1/profesor/grupos/${dataset.grupo1.grupoId}/calificaciones/parcial`;
+    const lateGet2Url = `**/api/v1/profesor/grupos/${dataset.grupo2.grupoId}/calificaciones`;
+
+    let interceptedPost = false;
+    await page.route(latePostUrl, async (route) => {
+      if (interceptedPost) {
+        await route.continue();
+        return;
+      }
+      interceptedPost = true;
+      latePostStarted();
+      await new Promise<void>((done) => {
+        releaseLatePost = done;
+      });
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'Error tardío aislado' } }),
+      });
+    });
+
+    let interceptedGet2 = false;
+    await page.route(lateGet2Url, async (route) => {
+      if (interceptedGet2) {
+        await route.continue();
+        return;
+      }
+      interceptedGet2 = true;
+      lateGet2Started();
+      await new Promise<void>((done) => {
+        releaseLateGet2 = done;
+      });
+      await route.continue();
+    });
+
+    const p1G1Input = page.locator('input[type="number"][aria-label^="Parcial 1 de "]').first();
+    await p1G1Input.fill('79');
+    tracker.allowExpectedNetworkErrorStatus(true);
+    await p1G1Input.press('Enter');
+    await latePostStartedPromise;
+
+    const latePost500Promise = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/api/v1/profesor/grupos/${dataset.grupo1.grupoId}/calificaciones/parcial`) &&
+        res.status() === 500
+    );
+    const lateGet2ResPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/api/v1/profesor/grupos/${dataset.grupo2.grupoId}/calificaciones`) &&
+        res.status() === 200
+    );
+
+    await groupSelect.selectOption(dataset.grupo2.grupoId);
+    await lateGet2StartedPromise;
+
+    // El POST tardío del grupo 1 falla mientras el GET del grupo 2 continúa en vuelo
+    releaseLatePost();
+    await latePost500Promise;
+    await expect(page.getByTestId('unsaved-drafts-badge')).toHaveCount(0);
+    await expect(page.getByText('Error tardío aislado')).toHaveCount(0);
+
+    // Al responder el GET del grupo 2, la matriz y el estado permanecen limpios
+    releaseLateGet2();
+    await lateGet2ResPromise;
+
+    await page.unroute(latePostUrl);
+    await page.unroute(lateGet2Url);
+
+    await expect(page.locator('tr', { hasText: dataset.grupo2.alumnoOnlyG2Matricula })).toBeVisible();
+    await expect(page.getByText('Error tardío aislado')).toHaveCount(0);
+    await expect(page.getByTestId('unsaved-drafts-badge')).toHaveCount(0);
+    tracker.allowExpectedNetworkErrorStatus(false);
 
     tracker.assertClean();
     await context.close();

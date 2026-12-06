@@ -15,6 +15,7 @@ import {
   computeTeacherDashboardMetrics,
   formatGroupSchedulesSummary,
   formatGroupClassrooms,
+  resolveContextualGroupSelection,
 } from '../../../src/pages/profesor/teacherViewHelpers.js';
 
 const mockUseAuth = vi.fn();
@@ -377,6 +378,29 @@ describe('Teacher Frontend Integration (Etapa 4 - Unit Tests)', () => {
       expect(groupsSource).toContain('groupsRequestIdRef');
       expect(groupsSource).toContain('setRostersByGroup({})');
       expect(groupsSource).toContain('rosterRequestIdRef');
+    });
+
+    it('12. resolveContextualGroupSelection valida formato UUID y pertenencia estricta a grupos asignados', () => {
+      expect(resolveContextualGroupSelection(null, sampleGroups)).toEqual({ status: 'none' });
+      expect(resolveContextualGroupSelection('   ', sampleGroups)).toEqual({ status: 'none' });
+
+      expect(resolveContextualGroupSelection('no-es-uuid', sampleGroups)).toEqual({
+        status: 'invalid_format',
+        rawGrupoId: 'no-es-uuid',
+      });
+
+      const foreignUuid = '99999999-9999-4999-8999-999999999999';
+      expect(resolveContextualGroupSelection(foreignUuid, sampleGroups)).toEqual({
+        status: 'not_assigned',
+        grupoId: foreignUuid,
+      });
+
+      expect(
+        resolveContextualGroupSelection(sampleGroups[1].grupoId.toUpperCase(), sampleGroups)
+      ).toEqual({
+        status: 'matched',
+        group: sampleGroups[1],
+      });
     });
   });
 });
