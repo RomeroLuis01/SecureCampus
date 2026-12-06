@@ -1081,3 +1081,347 @@ export function retirarJefeInscripcion(grupoId: string, inscripcionId: string): 
     'Error al retirar al alumno'
   );
 }
+
+// ===========================================================================
+// Administración de Usuarios y Cuentas (portal /admin)
+// ===========================================================================
+
+export type UserAccountStatus = 'ACTIVO' | 'SUSPENDIDO' | 'DESHABILITADO';
+export type SystemRoleCode = 'ALUMNO' | 'PROFESOR' | 'JEFE_CARRERA' | 'ADMINISTRADOR';
+
+export interface AdminUserRoleItem {
+  usuarioRolId: string;
+  rolId: string;
+  codigo: string;
+  nombre: string;
+  carreraId: string | null;
+  carreraCodigo: string | null;
+  carreraNombre: string | null;
+  asignadoEn: string;
+  revocadoEn: string | null;
+}
+
+export interface AdminUserListItem {
+  usuarioId: string;
+  personaId: string;
+  nombreCompleto: string;
+  correo: string;
+  telefono: string | null;
+  estado: UserAccountStatus;
+  estadoCredencial: string | null;
+  matricula: string | null;
+  numeroEmpleado: string | null;
+  creadoEn: string;
+  actualizadoEn: string;
+  roles: AdminUserRoleItem[];
+}
+
+export interface AdminUsersListResponse {
+  usuarios: AdminUserListItem[];
+  paginacion: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+  resumen: {
+    total: number;
+    activos: number;
+    suspendidos: number;
+    deshabilitados: number;
+  };
+}
+
+export interface AdminUserDetailResponse {
+  usuarioId: string;
+  personaId: string;
+  nombres: string;
+  apellidoPaterno: string;
+  apellidoMaterno: string | null;
+  nombreCompleto: string;
+  correo: string;
+  telefono: string | null;
+  estado: UserAccountStatus;
+  creadoEn: string;
+  actualizadoEn: string;
+  credencial: {
+    estado: string;
+    intentosFallidos: number;
+    bloqueadoHasta: string | null;
+    passwordActualizadoEn: string;
+  } | null;
+  sesionesActivas: number;
+  alumno: {
+    alumnoId: string;
+    matricula: string;
+    estado: string;
+    fechaIngreso: string | null;
+    carreraActual: {
+      carreraId: string;
+      codigo: string;
+      nombre: string;
+    } | null;
+  } | null;
+  profesor: {
+    profesorId: string;
+    numeroEmpleado: string;
+    estado: string;
+    carreras: Array<{
+      carreraId: string;
+      codigo: string;
+      nombre: string;
+    }>;
+  } | null;
+  rolesActivos: AdminUserRoleItem[];
+  historialRoles: AdminUserRoleItem[];
+}
+
+export interface AdminCatalogsResponse {
+  roles: Array<{
+    rolId: string;
+    codigo: string;
+    nombre: string;
+    descripcion: string | null;
+    esRolSistema: boolean;
+    requiereCarrera: boolean;
+  }>;
+  carreras: Array<{
+    carreraId: string;
+    codigo: string;
+    nombre: string;
+  }>;
+}
+
+export interface AdminAuditItem {
+  bitacoraId: string;
+  actorUsuarioId: string | null;
+  actorNombre: string | null;
+  actorCorreo: string | null;
+  codigoAccion: string;
+  tipoRecurso: string | null;
+  recursoId: string | null;
+  resultado: 'EXITO' | 'DENEGADO' | 'ERROR';
+  ocurridoEn: string;
+  metadatos: Record<string, unknown> | null;
+}
+
+export interface AdminListUsersParams {
+  q?: string;
+  rol?: SystemRoleCode;
+  estado?: UserAccountStatus;
+  page?: number;
+  limit?: number;
+}
+
+export interface CreateAdminUserPayload {
+  nombres: string;
+  apellidoPaterno: string;
+  apellidoMaterno?: string | null;
+  correo: string;
+  telefono?: string | null;
+  password: string;
+  rolCodigo: SystemRoleCode;
+  carreraId?: string | null;
+  matricula?: string | null;
+  numeroEmpleado?: string | null;
+}
+
+export interface UpdateAdminUserStatusPayload {
+  estado: UserAccountStatus;
+  motivo?: string | null;
+}
+
+export interface AssignAdminUserRolePayload {
+  rolCodigo: SystemRoleCode;
+  carreraId?: string | null;
+  matricula?: string | null;
+  numeroEmpleado?: string | null;
+}
+
+function buildAdminMutatorHeaders(includeJsonContentType = true): Record<string, string> {
+  const isBrowser = typeof window !== 'undefined' && typeof window.document !== 'undefined';
+  const headers: Record<string, string> = {};
+  if (includeJsonContentType) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (!isBrowser && typeof window !== 'undefined' && window.location?.origin) {
+    headers['Origin'] = window.location.origin;
+  }
+  return headers;
+}
+
+export async function getAdminCatalogs(): Promise<AdminCatalogsResponse> {
+  const response = await fetch(`${API_BASE}/admin/catalogos`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+
+  return parseAcademicResponse<AdminCatalogsResponse>(
+    response,
+    'Error al consultar los catálogos administrativos',
+    'Acceso denegado: se requiere rol de administrador'
+  );
+}
+
+export async function listAdminUsers(
+  params: AdminListUsersParams = {}
+): Promise<AdminUsersListResponse> {
+  const qs = new URLSearchParams();
+  if (params.q && params.q.trim()) qs.set('q', params.q.trim());
+  if (params.rol) qs.set('rol', params.rol);
+  if (params.estado) qs.set('estado', params.estado);
+  if (params.page) qs.set('page', String(params.page));
+  if (params.limit) qs.set('limit', String(params.limit));
+
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const response = await fetch(`${API_BASE}/admin/usuarios${suffix}`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+
+  return parseAcademicResponse<AdminUsersListResponse>(
+    response,
+    'Error al consultar el padrón de usuarios',
+    'Acceso denegado: no tiene permiso para consultar usuarios'
+  );
+}
+
+export async function getAdminUserDetail(usuarioId: string): Promise<AdminUserDetailResponse> {
+  const response = await fetch(
+    `${API_BASE}/admin/usuarios/${encodeURIComponent(usuarioId)}`,
+    {
+      method: 'GET',
+      credentials: 'include',
+    }
+  );
+
+  return parseAcademicResponse<AdminUserDetailResponse>(
+    response,
+    'Error al consultar el detalle del usuario',
+    'Acceso denegado: no tiene permiso para consultar este usuario'
+  );
+}
+
+export async function createAdminUser(
+  payload: CreateAdminUserPayload
+): Promise<AdminUserDetailResponse> {
+  const response = await fetch(`${API_BASE}/admin/usuarios`, {
+    method: 'POST',
+    headers: buildAdminMutatorHeaders(true),
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  });
+
+  return parseAcademicResponse<AdminUserDetailResponse>(
+    response,
+    'Error al crear el usuario',
+    'Acceso denegado: no tiene permiso para crear usuarios'
+  );
+}
+
+export async function updateAdminUserStatus(
+  usuarioId: string,
+  payload: UpdateAdminUserStatusPayload
+): Promise<AdminUserDetailResponse> {
+  const response = await fetch(
+    `${API_BASE}/admin/usuarios/${encodeURIComponent(usuarioId)}/estado`,
+    {
+      method: 'PATCH',
+      headers: buildAdminMutatorHeaders(true),
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    }
+  );
+
+  return parseAcademicResponse<AdminUserDetailResponse>(
+    response,
+    'Error al actualizar el estado de la cuenta',
+    'Acceso denegado: no tiene permiso para modificar el estado de esta cuenta'
+  );
+}
+
+export async function assignAdminUserRole(
+  usuarioId: string,
+  payload: AssignAdminUserRolePayload
+): Promise<AdminUserDetailResponse> {
+  const response = await fetch(
+    `${API_BASE}/admin/usuarios/${encodeURIComponent(usuarioId)}/roles`,
+    {
+      method: 'POST',
+      headers: buildAdminMutatorHeaders(true),
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    }
+  );
+
+  return parseAcademicResponse<AdminUserDetailResponse>(
+    response,
+    'Error al asignar el rol al usuario',
+    'Acceso denegado: no tiene permiso para asignar roles'
+  );
+}
+
+export async function revokeAdminUserRole(
+  usuarioId: string,
+  usuarioRolId: string
+): Promise<AdminUserDetailResponse> {
+  const response = await fetch(
+    `${API_BASE}/admin/usuarios/${encodeURIComponent(usuarioId)}/roles/${encodeURIComponent(usuarioRolId)}`,
+    {
+      method: 'DELETE',
+      headers: buildAdminMutatorHeaders(false),
+      credentials: 'include',
+    }
+  );
+
+  return parseAcademicResponse<AdminUserDetailResponse>(
+    response,
+    'Error al revocar el rol del usuario',
+    'Acceso denegado: no tiene permiso para revocar roles'
+  );
+}
+
+export async function listAdminAuditLogs(limit = 20): Promise<{ eventos: AdminAuditItem[] }> {
+  const response = await fetch(`${API_BASE}/admin/auditoria?limit=${encodeURIComponent(String(limit))}`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+
+  return parseAcademicResponse<{ eventos: AdminAuditItem[] }>(
+    response,
+    'Error al consultar la bitácora de auditoría',
+    'Acceso denegado: no tiene permiso para consultar la auditoría'
+  );
+}
+
+export interface SystemHealthStatus {
+  apiOnline: boolean;
+  apiStatus: string;
+  uptimeSeconds: number | null;
+  apiTimestamp: string | null;
+  databaseConnected: boolean;
+  databaseStatus: string;
+  checkedAt: string;
+}
+
+export async function getSystemHealth(): Promise<SystemHealthStatus> {
+  const checkedAt = new Date().toISOString();
+
+  const [healthRes, readyRes] = await Promise.all([
+    fetch(`${API_BASE}/health`, { method: 'GET', credentials: 'include' }),
+    fetch(`${API_BASE}/health/ready`, { method: 'GET', credentials: 'include' }),
+  ]);
+
+  const healthData = await healthRes.json().catch(() => ({}));
+  const readyData = await readyRes.json().catch(() => ({}));
+
+  return {
+    apiOnline: healthRes.ok && healthData?.status === 'ok',
+    apiStatus: typeof healthData?.status === 'string' ? healthData.status : 'unavailable',
+    uptimeSeconds: typeof healthData?.uptime === 'number' ? healthData.uptime : null,
+    apiTimestamp: typeof healthData?.timestamp === 'string' ? healthData.timestamp : null,
+    databaseConnected: readyRes.ok && readyData?.database === 'connected',
+    databaseStatus: typeof readyData?.database === 'string' ? readyData.database : 'unavailable',
+    checkedAt,
+  };
+}

@@ -98,7 +98,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Navegación Principal */}
       <nav className="flex-1 py-3 px-2 overflow-y-auto space-y-1">
         {navItems.map((item) => {
-          const isActive = location.pathname === item.to || location.pathname.startsWith(`${item.to}/`)
+          const hasMoreSpecificChild = navItems.some(
+            (other) => other.to !== item.to && other.to.startsWith(`${item.to}/`)
+          )
+          const isActive = hasMoreSpecificChild
+            ? location.pathname === item.to
+            : location.pathname === item.to || location.pathname.startsWith(`${item.to}/`)
 
           return (
             <NavLink

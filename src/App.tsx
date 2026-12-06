@@ -67,12 +67,13 @@ export default function App() {
         </Route>
 
         {/* 5. Módulo Administrador (Requiere rol ADMINISTRADOR) */}
+        {/* 5. Módulo Administrador (Requiere rol ADMINISTRADOR) */}
         <Route element={<ProtectedRoute allowedRoles={['ADMINISTRADOR', 'admin']} />}>
           <Route path="/admin" element={<DashboardLayout role="admin" />}>
-            <Route index element={<AdminDashboard />} />
-            <Route path="usuarios" element={<AdminDashboard />} />
-            <Route path="auditoria" element={<AdminDashboard />} />
-            <Route path="sistema" element={<AdminDashboard />} />
+            <Route index element={<AdminDashboard view="resumen" />} />
+            <Route path="usuarios" element={<AdminDashboard view="usuarios" />} />
+            <Route path="auditoria" element={<AdminDashboard view="auditoria" />} />
+            <Route path="sistema" element={<AdminDashboard view="sistema" />} />
           </Route>
         </Route>
 
