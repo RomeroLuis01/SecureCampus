@@ -20,6 +20,7 @@ const PERMISO_LABELS: Record<string, string> = {
   'grupos.leer': 'Consultar grupos de su carrera',
   'grupos.crear': 'Crear grupos de su carrera',
   'grupos.actualizar': 'Actualizar grupos de su carrera',
+  'calificaciones.leer.carrera': 'Descargar lista de grupo con calificaciones',
   'horarios.leer': 'Consultar horarios y aulas',
   'horarios.administrar': 'Administrar horarios y aulas',
   'inscripciones.crear': 'Inscribir alumnos',
