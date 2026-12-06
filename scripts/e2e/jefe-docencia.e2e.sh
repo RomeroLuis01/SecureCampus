@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Suite E2E de regresión — Módulo Jefe de Docencia (rol JEFE_CARRERA), fases 1 a 5.
+# Suite E2E de regresión — Módulo Jefe de Docencia (rol JEFE_CARRERA), fases 1 a 5 y lista de grupo.
 #
 # Ejecuta peticiones HTTP reales contra la API local y verifica el resultado en
 # PostgreSQL (Docker). Es repetible: crea datos con prefijo E2E- y los limpia al
@@ -281,6 +281,37 @@ assert "la fila sigue existiendo como CANCELADA (no se borró)" "[ \"\$(q \"sele
 send "Retirar otra vez (estado final)" 409 DELETE "$J1" "/jefe/grupos/$GD/inscripciones/$INS_D"
 send "Reinscribir tras el retiro (la cancelada no cuenta)" 201 POST "$J1" "/jefe/grupos/$GD/inscripciones" "{\"alumnoId\":\"$A_SOF\"}"
 assert "ninguna inscripción previa se borró" "[ \"\$(q 'select count(*) from academico.inscripciones')\" = \$((INS_ANTES + 2)) ]"
+
+# =============================================================================
+seccion "Lista de grupo descargable (CSV)"
+BIT() { q "select count(*) from auditoria.bitacora where codigo_accion='JEFE_LISTA_GRUPO_DESCARGA' and recurso_id='$1' and resultado='$2'"; }
+assert "permiso calificaciones.leer.carrera solo para JEFE_CARRERA" "[ \"\$(q \"select string_agg(r.codigo, ',') from seguridad.roles_permisos rp join seguridad.roles r using(rol_id) join seguridad.permisos p using(permiso_id) where p.codigo='calificaciones.leer.carrera'\")\" = JEFE_CARRERA ]"
+check "lista sin sesión" 401 "$API/jefe/grupos/$G601/lista"
+check "lista como PROFESOR" 403 -b "$J3" "$API/jefe/grupos/$G601/lista"
+check "lista como ALUMNA" 403 -b "$J4" "$API/jefe/grupos/$G601/lista"
+check "lista con ID mal formado" 400 -b "$J1" "$API/jefe/grupos/abc/lista"
+check "lista de grupo inexistente" 404 -b "$J1" "$API/jefe/grupos/00000000-0000-4000-8000-000000000000/lista"
+check "lista con ?carreraId= (el ámbito no viene del cliente)" 400 -b "$J1" "$API/jefe/grupos/$G501/lista?carreraId=$CAR_IGE"
+DEN0=$(BIT "$G501" DENEGADO)
+check "lista de grupo IGE con sesión ISC (IDOR)" 403 -b "$J1" "$API/jefe/grupos/$G501/lista"
+assert "el intento IDOR quedó en la bitácora como DENEGADO" "[ \"\$(BIT '$G501' DENEGADO)\" = $((DEN0 + 1)) ]"
+EXI0=$(BIT "$G601" EXITO)
+curl -s -D "$TMP/lista.h" -o "$TMP/lista.csv" -b "$J1" "$API/jefe/grupos/$G601/lista"
+assert "jefe ISC descarga su grupo: 200" "grep -q '^HTTP/1.1 200' '$TMP/lista.h'"
+assert "Content-Type text/csv" "grep -qi '^content-type: text/csv; charset=utf-8' '$TMP/lista.h'"
+assert "se descarga como adjunto con nombre seguro" "grep -qi '^content-disposition: attachment; filename=\"lista_G-601A_[A-Za-z0-9_-]*\.csv\"' '$TMP/lista.h'"
+assert "Cache-Control: no-store" "grep -qi '^cache-control: no-store' '$TMP/lista.h'"
+assert "UTF-8 con BOM (acentos correctos en Excel)" "[ \"\$(head -c 3 '$TMP/lista.csv' | od -An -tx1 | tr -d ' ')\" = efbbbf ]"
+MAT_601=$(q "select a.matricula from academico.inscripciones i join academico.alumnos a using(alumno_id) join academico.grupos g using(grupo_id) where g.clave_grupo='G-601A' and i.estado<>'CANCELADA' order by 1 limit 1")
+FIN_601=$(q "select coalesce(round(c.valor_calificacion)::int::text,'') from academico.inscripciones i join academico.alumnos a using(alumno_id) left join academico.calificaciones c using(inscripcion_id) where a.matricula='$MAT_601' and i.grupo_id='$G601' and c.estado='CAPTURADA'")
+TIT_601=$(q "select pe.nombre_completo from academico.asignaciones_profesor_grupo apg join academico.profesores pr using(profesor_id) join nucleo.personas pe using(persona_id) where apg.grupo_id='$G601' and apg.revocado_en is null")
+assert "el CSV trae el grupo y la materia" "grep -q '\"Grupo\",\"G-601A\"' '$TMP/lista.csv' && grep -q '\"Materia\",\"CS-601 ' '$TMP/lista.csv'"
+assert "el CSV trae al profesor titular de la BD ($TIT_601)" "[ -z '$TIT_601' ] && grep -q 'Sin profesor titular' '$TMP/lista.csv' || grep -q \"\\\"Profesor titular\\\",\\\"$TIT_601 \" '$TMP/lista.csv'"
+assert "el CSV trae al alumno inscrito ($MAT_601) con su calificación final de la BD ($FIN_601)" "grep '\"$MAT_601\"' '$TMP/lista.csv' | grep -q '\"$FIN_601\",\"CAPTURADA\"'"
+assert "el CSV no contiene alumnos de otra carrera (solo matrículas inscritas en G-601A)" "[ \"\$(grep -c '^\"[0-9]*\",\"[0-9]\\{9\\}\"' '$TMP/lista.csv')\" = \"\$(q \"select count(*) from academico.inscripciones where grupo_id='$G601'\")\" ]"
+assert "la descarga quedó en la bitácora como EXITO" "[ \"\$(BIT '$G601' EXITO)\" = $((EXI0 + 1)) ]"
+assert "la bitácora no guarda datos personales (solo formato y conteo)" "[ \"\$(q \"select metadatos::text from auditoria.bitacora where codigo_accion='JEFE_LISTA_GRUPO_DESCARGA' and recurso_id='$G601' order by ocurrido_en desc limit 1\")\" = \"{\\\"alumnos\\\": \$(q \"select count(*) from academico.inscripciones where grupo_id='$G601'\"), \\\"formato\\\": \\\"csv\\\"}\" ]"
+check "jefe IGE descarga su propio grupo" 200 -o /dev/null -b "$J2" "$API/jefe/grupos/$G501/lista"
 
 # =============================================================================
 seccion "Transversal · Privilegios de la BD"

@@ -171,6 +171,41 @@ Cubre el punto 4.D y el entregable "Pruebas y evidencia de demostración". El de
 - Semgrep no pudo descargar reglas del registro por `CERTIFICATE_VERIFY_FAILED`. Se resolvió con reglas locales.
 - Vitest: "Worker exited unexpectedly" por falta de RAM libre (~1.5 GB de 12). Con `--maxWorkers=2` pasa 29/29, y cada archivo afectado también pasa al correrlo solo.
 
+## Fase 7 — Lista de grupo descargable (CSV)
+Nueva opción pedida para el Jefe de Docencia: descargar la lista de cada grupo de su carrera con su información (alumnos inscritos, profesor titular, horario y calificaciones).
+
+**Qué se agregó**
+- `GET /jefe/grupos/:id/lista`: devuelve un CSV que se abre en Excel (UTF-8 con BOM).
+  - Encabezado: carrera, materia, créditos, grupo, periodo, estado, profesor titular, horario, inscritos/cupo, quién lo generó y cuándo.
+  - Tabla: matrícula, nombre, correo, estado de inscripción, cada parcial, calificación final y su estado.
+- Frontend: botón **"Lista"** en cada grupo de Oferta curricular y **"Descargar lista (CSV)"** dentro de "Gestionar". Solo aparecen si la sesión tiene el permiso; aun así, quien decide es el servidor.
+
+**Decisiones de seguridad (para defender en clase)**
+1. **Permiso nuevo, de solo lectura (mínimo privilegio).**
+   - Qué había: `JEFE_CARRERA` no tenía ningún permiso de calificaciones.
+   - Qué se hizo: la migración `20261205120000_lista_grupo_jefe.sql` crea `calificaciones.leer.carrera` y se lo da **solo** al jefe. No se reutilizó el del profesor ni se dio permiso de escritura.
+   - La ruta exige `grupos.leer` **y** `calificaciones.leer.carrera`.
+   - La migración tiene `down` y se probó el ciclo aplicar → revertir → aplicar.
+2. **Ámbito por carrera (IDOR/BOLA).**
+   - Un grupo de otra carrera da **403** antes de leer alumnos o calificaciones.
+   - La consulta de alumnos vuelve a filtrar por las carreras de la sesión (defensa en profundidad).
+   - Un `?carreraId=` u otro parámetro extra da **400**.
+3. **Inyección de fórmulas en CSV (CWE-1236).** Si un nombre empieza con `=`, `+`, `-`, `@`, TAB o CR, Excel podría ejecutarlo como fórmula. Por eso se antepone `'`, todas las celdas van entre comillas y las comillas internas se duplican.
+4. **Nombre de archivo seguro.** Solo admite `[A-Za-z0-9_-]`, así que no se pueden inyectar cabeceras ni rutas. El cliente también rechaza nombres raros.
+5. **`Cache-Control: no-store`.** Son datos personales: no deben quedar en la caché del navegador ni de un proxy.
+6. **Auditoría.**
+   - Cada descarga se registra en `auditoria.bitacora` como EXITO, con el grupo y el número de alumnos. Los intentos IDOR se registran como DENEGADO.
+   - Nunca se guardan nombres, correos ni calificaciones.
+   - **Falla cerrada:** si no se puede auditar, no se entrega el archivo.
+
+**Pruebas**
+- 20 pruebas de seguridad del backend (`jefe.lista.security.test.ts`) y 7 del frontend (`jefe.lista.frontend.test.ts`).
+- Mutación **20/20**.
+- E2E contra la BD real: **21/21** (la suite completa da 165/165 y es repetible). El CSV se comparó contra la BD: profesor titular, matrícula y calificación final coinciden.
+- Suite completa: 31 archivos, 538/538. `tsc` y `npm run build` correctos. Semgrep sin hallazgos nuevos.
+
+**Incidencia de entorno (no es hallazgo de seguridad).** Docker y la API fallaban con "cannot allocate memory": la memoria virtual del equipo estaba agotada. El mayor consumidor era el servicio de Oracle, ajeno al proyecto. Con autorización se detuvo (sin borrar nada) y se reinició Docker.
+
 ## Pendiente
 - Presentación: el contenido y los puntos solicitados se definirán después.
 - Decisión del equipo sobre `npm audit fix`.

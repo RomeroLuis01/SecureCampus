@@ -34,7 +34,7 @@ OK    [400 esperado 400] POST parciales 7 (dato inválido)
         {"error":{"message":"El máximo institucional es 6 parciales"}}
 OK    ningún grupo rechazado quedó guardado
 OK    [201 esperado 201] POST grupo con materia propia (E2E-F1)
-        {"grupoId":"5edce967-35ae-4434-9fcf-cf35d5f2495b","id":"5edce967-35ae-4434-9fcf-cf35d5f2495b","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
+        {"grupoId":"49d02764-efef-4cff-8ba0-9d1d5ac5eef0","id":"49d02764-efef-4cff-8ba0-9d1d5ac5eef0","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
 OK    la BD asignó la carrera ISC al grupo nuevo
 
 ================ Fase 2 · Portal: resumen, catálogos y perfil
@@ -71,9 +71,9 @@ OK    el correo no se modificó
 
 ================ Fase 3 · Solicitudes académicas
 OK    [201 esperado 201] La alumna crea solicitud CONSTANCIA (servicio de alumnos)
-        {"solicitudId":"0d7174c2-eb97-4443-9a80-b38d044392c6","folio":"SOL-0D7174C2","tipoCodigo":"CONSTANCIA","tipoNombre":"Constancia","estado":"PENDIENTE","solicitad
+        {"solicitudId":"37734cb0-a115-4ebb-8933-86e82e25ccc0","folio":"SOL-37734CB0","tipoCodigo":"CONSTANCIA","tipoNombre":"Constancia","estado":"PENDIENTE","solicitad
 OK    [201 esperado 201] La alumna crea solicitud SOBRECUPO
-        {"solicitudId":"6ddd77d7-a2fd-41f0-89ac-a146a7af39d8","folio":"SOL-6DDD77D7","tipoCodigo":"SOBRECUPO","tipoNombre":"Autorización de Sobrecupo","estado":"PENDIE
+        {"solicitudId":"d00ed1d6-06e2-417f-a36d-92ea9bade37b","folio":"SOL-D00ED1D6","tipoCodigo":"SOBRECUPO","tipoNombre":"Autorización de Sobrecupo","estado":"PENDIE
 OK    [401 esperado 401] GET /jefe/solicitudes sin sesión
         {"error":{"message":"No autenticado: sesión requerida"}}
 OK    [403 esperado 403] GET /jefe/solicitudes como PROFESOR
@@ -95,22 +95,22 @@ OK    [400 esperado 400] PATCH RECHAZADA sin motivo
         {"error":{"message":"Para rechazar una solicitud indique el motivo (mínimo 10 caracteres)"}}
 OK    sigue PENDIENTE y sin historial extra
 OK    [200 esperado 200] PENDIENTE → EN_REVISION
-        {"solicitudId":"0d7174c2-eb97-4443-9a80-b38d044392c6","folio":"SOL-0D7174C2","tipoCodigo":"CONSTANCIA","tipoNombre":"Constancia","estado":"EN_REVISION","solicit
+        {"solicitudId":"37734cb0-a115-4ebb-8933-86e82e25ccc0","folio":"SOL-37734CB0","tipoCodigo":"CONSTANCIA","tipoNombre":"Constancia","estado":"EN_REVISION","solicit
 OK    [200 esperado 200] EN_REVISION → APROBADA
-        {"solicitudId":"0d7174c2-eb97-4443-9a80-b38d044392c6","folio":"SOL-0D7174C2","tipoCodigo":"CONSTANCIA","tipoNombre":"Constancia","estado":"APROBADA","solicitada
+        {"solicitudId":"37734cb0-a115-4ebb-8933-86e82e25ccc0","folio":"SOL-37734CB0","tipoCodigo":"CONSTANCIA","tipoNombre":"Constancia","estado":"APROBADA","solicitada
 OK    resuelta_por = jefe de la SESIÓN
 OK    [409 esperado 409] APROBADA → RECHAZADA (estado final)
         {"error":{"message":"La solicitud ya está APROBADA y no puede modificarse"}}
 OK    la BD también bloquea el cambio directo (trigger)
 OK    [200 esperado 200] SOBRECUPO → RECHAZADA con motivo
-        {"solicitudId":"6ddd77d7-a2fd-41f0-89ac-a146a7af39d8","folio":"SOL-6DDD77D7","tipoCodigo":"SOBRECUPO","tipoNombre":"Autorización de Sobrecupo","estado":"RECHAZ
+        {"solicitudId":"d00ed1d6-06e2-417f-a36d-92ea9bade37b","folio":"SOL-D00ED1D6","tipoCodigo":"SOBRECUPO","tipoNombre":"Autorización de Sobrecupo","estado":"RECHAZ
 OK    acentos guardados en UTF-8
 
 ================ Fase 4 · Grupos, profesor titular y horarios
 OK    [201 esperado 201] Crear E2E-A (CS-602, 2026-B)
-        {"grupoId":"5609d15d-f0d9-46aa-82b5-491ef1459e2b","id":"5609d15d-f0d9-46aa-82b5-491ef1459e2b","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
+        {"grupoId":"192698a7-ede1-4583-a694-718c9d2014e1","id":"192698a7-ede1-4583-a694-718c9d2014e1","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
 OK    [201 esperado 201] Crear E2E-B
-        {"grupoId":"4562ae81-e6c3-4b67-a697-afae52ac2b8b","id":"4562ae81-e6c3-4b67-a697-afae52ac2b8b","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
+        {"grupoId":"8d8c705c-b2e1-4957-9722-226c1c308f2b","id":"8d8c705c-b2e1-4957-9722-226c1c308f2b","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
 OK    [409 esperado 409] Clave duplicada
         {"error":{"message":"Ya existe un grupo con la clave E2E-A para esa materia y periodo"}}
 OK    [409 esperado 409] Grupo en periodo CERRADO (2026-A)
@@ -122,7 +122,7 @@ OK    [409 esperado 409] Aula Lab Redes 3 ocupada (Lun 07-09 por G-601A)
 OK    [409 esperado 409] La misma aula en minúsculas y con espacios
         {"error":{"message":"El aula lab redes 3 ya está ocupada por el grupo G-601A (Lun 07:00-09:00)"}}
 OK    [201 esperado 201] Sesión válida E2E-A Lun 07-09 Aula 301
-        {"grupoId":"5609d15d-f0d9-46aa-82b5-491ef1459e2b","claveGrupo":"E2E-A","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
+        {"grupoId":"192698a7-ede1-4583-a694-718c9d2014e1","claveGrupo":"E2E-A","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
 OK    [409 esperado 409] Traslape dentro del mismo grupo
         {"error":{"message":"Choque de horario: el grupo ya tiene sesión Lun 07:00-09:00"}}
 OK    [400 esperado 400] Fuera de la ventana 07:00-22:00
@@ -130,7 +130,7 @@ OK    [400 esperado 400] Fuera de la ventana 07:00-22:00
 OK    [400 esperado 400] Aula con <script>
         {"error":{"message":"El aula contiene caracteres no válidos"}}
 OK    [201 esperado 201] Sesión E2E-B Mar 07-09 Aula 305
-        {"grupoId":"4562ae81-e6c3-4b67-a697-afae52ac2b8b","claveGrupo":"E2E-B","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
+        {"grupoId":"8d8c705c-b2e1-4957-9722-226c1c308f2b","claveGrupo":"E2E-B","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
 OK    [409 esperado 409] Méndez a E2E-A: choca con su G-601A
         {"error":{"message":"Choque de horario: el profesor ya imparte G-601A (Lun 07:00-09:00)"}}
 OK    [409 esperado 409] Profesor INACTIVO (Pineda)
@@ -140,25 +140,25 @@ OK    [404 esperado 404] Profesor de IGE (Salas) en grupo de ISC
 OK    [409 esperado 409] Asignar en G-602A (periodo cerrado)
         {"error":{"message":"El periodo del grupo está CERRADO: ya no admite cambios de profesor u horario"}}
 OK    [201 esperado 201] Ortiz a E2E-A
-        {"grupoId":"5609d15d-f0d9-46aa-82b5-491ef1459e2b","claveGrupo":"E2E-A","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
+        {"grupoId":"192698a7-ede1-4583-a694-718c9d2014e1","claveGrupo":"E2E-A","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
 OK    asignado_por = jefe de la SESIÓN
 OK    [409 esperado 409] Segundo titular con uno vigente
         {"error":{"message":"El grupo ya tiene un profesor titular. Revoque la asignación actual antes de asignar otro"}}
 OK    [201 esperado 201] Ortiz a E2E-B (sin choque)
-        {"grupoId":"4562ae81-e6c3-4b67-a697-afae52ac2b8b","claveGrupo":"E2E-B","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
+        {"grupoId":"8d8c705c-b2e1-4957-9722-226c1c308f2b","claveGrupo":"E2E-B","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
 OK    [409 esperado 409] Sesión en E2E-A que choca con el horario de su titular
         {"error":{"message":"Choque de horario del profesor titular con E2E-B (Mar 07:00-09:00)"}}
 OK    [404 esperado 404] Revocar la asignación de E2E-B usando la URL de E2E-A
         {"error":{"message":"No existe una asignación vigente con ese ID en este grupo"}}
 OK    [200 esperado 200] Revocar Ortiz de E2E-A
-        {"grupoId":"5609d15d-f0d9-46aa-82b5-491ef1459e2b","claveGrupo":"E2E-A","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
+        {"grupoId":"192698a7-ede1-4583-a694-718c9d2014e1","claveGrupo":"E2E-A","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
 OK    revocación con historial (fila conservada)
 OK    [409 esperado 409] Mover la sesión al aula ocupada (PATCH)
         {"error":{"message":"El aula Lab Redes 3 ya está ocupada por el grupo G-601A (Lun 07:00-09:00)"}}
 OK    [200 esperado 200] Editar la sesión (se traslapa consigo misma: permitido)
-        {"grupoId":"5609d15d-f0d9-46aa-82b5-491ef1459e2b","claveGrupo":"E2E-A","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
+        {"grupoId":"192698a7-ede1-4583-a694-718c9d2014e1","claveGrupo":"E2E-A","estado":"ABIERTO","cupoMaximo":30,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC
 OK    [404 esperado 404] No existe ruta DELETE de sesiones
-        {"error":{"message":"Cannot DELETE /api/v1/jefe/grupos/5609d15d-f0d9-46aa-82b5-491ef1459e2b/sesiones/97e91950-29b4-44d3-a15b-4a04a02800d5"}}
+        {"error":{"message":"Cannot DELETE /api/v1/jefe/grupos/192698a7-ede1-4583-a694-718c9d2014e1/sesiones/8a305181-f2aa-4326-a345-87f189451d34"}}
 OK    [409 esperado 409] G-603A: cupo 1 con 2 inscritos
         {"error":{"message":"El cupo (1) no puede ser menor que los alumnos inscritos (2)"}}
 OK    [409 esperado 409] G-603A: cancelar con inscritos
@@ -166,11 +166,11 @@ OK    [409 esperado 409] G-603A: cancelar con inscritos
 OK    [409 esperado 409] E2E-A ABIERTO → PLANEADO (transición inválida)
         {"error":{"message":"Transición de estado no permitida: ABIERTO → PLANEADO"}}
 OK    [200 esperado 200] E2E-A ABIERTO → CERRADO
-        {"grupoId":"5609d15d-f0d9-46aa-82b5-491ef1459e2b","id":"5609d15d-f0d9-46aa-82b5-491ef1459e2b","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
+        {"grupoId":"192698a7-ede1-4583-a694-718c9d2014e1","id":"192698a7-ede1-4583-a694-718c9d2014e1","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
 OK    [409 esperado 409] Agregar sesión a grupo CERRADO
         {"error":{"message":"El grupo está CERRADO y ya no admite cambios de profesor u horario"}}
 OK    [201 esperado 201] Alta de materia E2E-M1 en ISC
-        {"materiaId":"c103f776-8b3b-4334-9c43-71f68e028ecc","carreraMateriaId":"a4deed57-aec7-45ca-b5c2-21d55c4c025b","carreraCodigo":"ISC","codigo":"E2E-M1","nombre":"
+        {"materiaId":"edd669cb-885b-451a-92a8-24783f0678bb","carreraMateriaId":"5df68d14-b21e-4e10-81d7-98ce219b8c89","carreraCodigo":"ISC","codigo":"E2E-M1","nombre":"
 OK    [409 esperado 409] Código de materia duplicado
         {"error":{"message":"Ya existe una materia con el código E2E-M1 en el catálogo institucional"}}
 OK    [403 esperado 403] Alta en la carrera IGE desde ISC (carreraId)
@@ -198,19 +198,19 @@ OK    [404 esperado 404] Alumna de ISC pedida por jefe IGE
 OK    [403 esperado 403] Inscritos de G-501A (IGE) con sesión ISC
         {"error":{"message":"Acceso denegado: el grupo no pertenece a su carrera"}}
 OK    [201 esperado 201] Crear E2E-C (cupo 5)
-        {"grupoId":"64afae84-ba2b-4b38-8cc0-7cf07f185a55","id":"64afae84-ba2b-4b38-8cc0-7cf07f185a55","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
+        {"grupoId":"e4b3c45d-eb4e-47ab-b2b1-8adb5ff4e117","id":"e4b3c45d-eb4e-47ab-b2b1-8adb5ff4e117","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
 OK    [201 esperado 201] Crear E2E-D (cupo 1)
-        {"grupoId":"df5e39fc-8fe0-4375-9d64-03941eec647a","id":"df5e39fc-8fe0-4375-9d64-03941eec647a","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
+        {"grupoId":"e8540d7a-965c-4c6b-aba7-515ca67a15e4","id":"e8540d7a-965c-4c6b-aba7-515ca67a15e4","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
 OK    [201 esperado 201] E2E-C: Mar 10-12 (choca con G-603A Mar 09-11)
-        {"grupoId":"64afae84-ba2b-4b38-8cc0-7cf07f185a55","claveGrupo":"E2E-C","estado":"ABIERTO","cupoMaximo":5,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC"
+        {"grupoId":"e4b3c45d-eb4e-47ab-b2b1-8adb5ff4e117","claveGrupo":"E2E-C","estado":"ABIERTO","cupoMaximo":5,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC"
 OK    [201 esperado 201] E2E-D: Sáb 07-09
-        {"grupoId":"df5e39fc-8fe0-4375-9d64-03941eec647a","claveGrupo":"E2E-D","estado":"ABIERTO","cupoMaximo":1,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC"
+        {"grupoId":"e8540d7a-965c-4c6b-aba7-515ca67a15e4","claveGrupo":"E2E-D","estado":"ABIERTO","cupoMaximo":1,"numeroParciales":3,"inscritos":0,"carreraCodigo":"ISC"
 OK    [409 esperado 409] Inscribir en grupo PLANEADO
         {"error":{"message":"Choque de horario: el alumno ya cursa G-603A el Mar 09:00-11:00"}}
 OK    [200 esperado 200] Abrir E2E-C
-        {"grupoId":"64afae84-ba2b-4b38-8cc0-7cf07f185a55","id":"64afae84-ba2b-4b38-8cc0-7cf07f185a55","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
+        {"grupoId":"e4b3c45d-eb4e-47ab-b2b1-8adb5ff4e117","id":"e4b3c45d-eb4e-47ab-b2b1-8adb5ff4e117","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
 OK    [200 esperado 200] Abrir E2E-D
-        {"grupoId":"df5e39fc-8fe0-4375-9d64-03941eec647a","id":"df5e39fc-8fe0-4375-9d64-03941eec647a","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
+        {"grupoId":"e8540d7a-965c-4c6b-aba7-515ca67a15e4","id":"e8540d7a-965c-4c6b-aba7-515ca67a15e4","carreraMateriaId":"c7dfb021-aa4b-43c6-90df-0e190f91d06d","materia
 OK    [403 esperado 403] Inscribir como ALUMNO
         {"error":{"message":"Acceso denegado: rol insuficiente"}}
 OK    [403 esperado 403] Inscribir desde sitio externo (CSRF)
@@ -230,7 +230,7 @@ OK    [409 esperado 409] Periodo CERRADO aunque el grupo siga ABIERTO (G-602A)
 OK    [409 esperado 409] Choque de horario del alumno
         {"error":{"message":"Choque de horario: el alumno ya cursa G-603A el Mar 09:00-11:00"}}
 OK    [201 esperado 201] Inscribir a Sofía en E2E-D
-        {"grupoId":"df5e39fc-8fe0-4375-9d64-03941eec647a","claveGrupo":"E2E-D","estado":"ABIERTO","cupoMaximo":1,"ocupados":1,"inscripciones":[{"inscripcionId":"8c21619
+        {"grupoId":"e8540d7a-965c-4c6b-aba7-515ca67a15e4","claveGrupo":"E2E-D","estado":"ABIERTO","cupoMaximo":1,"ocupados":1,"inscripciones":[{"inscripcionId":"8dca33d
 OK    historial INSCRITO registrado con el jefe de la sesión
 OK    [409 esperado 409] Sofía en E2E-C (misma materia en el periodo)
         {"error":{"message":"El alumno ya está inscrito en esta materia en el periodo (grupo E2E-D)"}}
@@ -247,13 +247,44 @@ OK    [409 esperado 409] Cancelar E2E-D con alumna inscrita
 OK    [409 esperado 409] Retirar con calificación capturada
         {"error":{"message":"El alumno ya tiene calificaciones capturadas en este grupo; no puede retirarse desde jefatura"}}
 OK    [200 esperado 200] Retirar a Sofía de E2E-D
-        {"grupoId":"df5e39fc-8fe0-4375-9d64-03941eec647a","claveGrupo":"E2E-D","estado":"ABIERTO","cupoMaximo":1,"ocupados":0,"inscripciones":[{"inscripcionId":"8c21619
+        {"grupoId":"e8540d7a-965c-4c6b-aba7-515ca67a15e4","claveGrupo":"E2E-D","estado":"ABIERTO","cupoMaximo":1,"ocupados":0,"inscripciones":[{"inscripcionId":"8dca33d
 OK    la fila sigue existiendo como CANCELADA (no se borró)
 OK    [409 esperado 409] Retirar otra vez (estado final)
         {"error":{"message":"La inscripción está CANCELADA (estado final) y no puede retirarse"}}
 OK    [201 esperado 201] Reinscribir tras el retiro (la cancelada no cuenta)
-        {"grupoId":"df5e39fc-8fe0-4375-9d64-03941eec647a","claveGrupo":"E2E-D","estado":"ABIERTO","cupoMaximo":1,"ocupados":1,"inscripciones":[{"inscripcionId":"901758c
+        {"grupoId":"e8540d7a-965c-4c6b-aba7-515ca67a15e4","claveGrupo":"E2E-D","estado":"ABIERTO","cupoMaximo":1,"ocupados":1,"inscripciones":[{"inscripcionId":"f0c315f
 OK    ninguna inscripción previa se borró
+
+================ Lista de grupo descargable (CSV)
+OK    permiso calificaciones.leer.carrera solo para JEFE_CARRERA
+OK    [401 esperado 401] lista sin sesión
+        {"error":{"message":"No autenticado: sesión requerida"}}
+OK    [403 esperado 403] lista como PROFESOR
+        {"error":{"message":"Acceso denegado: rol insuficiente"}}
+OK    [403 esperado 403] lista como ALUMNA
+        {"error":{"message":"Acceso denegado: rol insuficiente"}}
+OK    [400 esperado 400] lista con ID mal formado
+        {"error":{"message":"ID de grupo inválido"}}
+OK    [404 esperado 404] lista de grupo inexistente
+        {"error":{"message":"Grupo no encontrado"}}
+OK    [400 esperado 400] lista con ?carreraId= (el ámbito no viene del cliente)
+        {"error":{"message":"La solicitud contiene parámetros no permitidos"}}
+OK    [403 esperado 403] lista de grupo IGE con sesión ISC (IDOR)
+        {"error":{"message":"Acceso denegado: el grupo no pertenece a su carrera"}}
+OK    el intento IDOR quedó en la bitácora como DENEGADO
+OK    jefe ISC descarga su grupo: 200
+OK    Content-Type text/csv
+OK    se descarga como adjunto con nombre seguro
+OK    Cache-Control: no-store
+OK    UTF-8 con BOM (acentos correctos en Excel)
+OK    el CSV trae el grupo y la materia
+OK    el CSV trae al profesor titular de la BD (Antonio Méndez)
+OK    el CSV trae al alumno inscrito (202301042) con su calificación final de la BD (95)
+OK    el CSV no contiene alumnos de otra carrera (solo matrículas inscritas en G-601A)
+OK    la descarga quedó en la bitácora como EXITO
+OK    la bitácora no guarda datos personales (solo formato y conteo)
+OK    [200 esperado 200] jefe IGE descarga su propio grupo
+        
 
 ================ Transversal · Privilegios de la BD
 OK    la aplicación NO tiene DELETE sobre academico.grupos
@@ -276,7 +307,8 @@ Fase 2 · Portal: resumen, catálogos y perfil  19 OK   0 fallas
 Fase 3 · Solicitudes académicas             21 OK   0 fallas
 Fase 4 · Grupos, profesor titular y horarios  36 OK   0 fallas
 Fase 5 · Alumnos e inscripciones             40 OK   0 fallas
+Lista de grupo descargable (CSV)              21 OK   0 fallas
 Transversal · Privilegios de la BD            7 OK   0 fallas
 FIN                                            2 OK   0 fallas
 -----------------------------------------------------------------------
-TOTAL: 144 OK · 0 fallas
+TOTAL: 165 OK · 0 fallas

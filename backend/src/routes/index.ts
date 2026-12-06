@@ -9,6 +9,7 @@ import { teacherRouter } from './teacher.route.js';
 import { jefeRouter } from './jefe.route.js';
 import { jefeGestionRouter } from './jefe.gestion.route.js';
 import { jefeInscripcionesRouter } from './jefe.inscripciones.route.js';
+import { jefeListaRouter } from './jefe.lista.route.js';
 
 export const apiRouter = Router();
 
@@ -22,3 +23,4 @@ apiRouter.use(teacherRouter);
 apiRouter.use(jefeRouter);
 apiRouter.use(jefeGestionRouter);
 apiRouter.use(jefeInscripcionesRouter);
+apiRouter.use(jefeListaRouter);

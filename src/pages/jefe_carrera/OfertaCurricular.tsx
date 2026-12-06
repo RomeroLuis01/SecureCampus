@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertCircle, BookPlus, Calendar, CheckCircle, Clock, PlusCircle, RefreshCw, Search, Settings, UserMinus, UserPlus } from 'lucide-react'
+import { AlertCircle, BookPlus, Calendar, CheckCircle, Clock, Download, PlusCircle, RefreshCw, Search, Settings, UserMinus, UserPlus } from 'lucide-react'
 import { Card, Button, Badge, Modal, Input, Select, Table } from '../../components'
 import type { Column } from '../../components'
 import { useAuth } from '../../context/AuthContext'
@@ -17,6 +17,7 @@ import {
   editarJefeSesion,
   crearJefeMateria,
   getJefeInscripcionesGrupo,
+  descargarJefeListaGrupo,
   type JefeInscripcionesGrupo,
   type JefeGrupo,
   type JefeGrupoEstado,
@@ -35,6 +36,8 @@ import {
   nombreDia,
   formatFechaHora,
   inscripcionEstadoBadge,
+  puedeDescargarLista,
+  guardarArchivo,
 } from './jefeViewHelpers'
 
 /**
@@ -106,9 +109,29 @@ export const CurricularOfferView: React.FC = () => {
   const [editandoSesion, setEditandoSesion] = useState<string | null>(null)
   const [inscritos, setInscritos] = useState<JefeInscripcionesGrupo | null>(null)
 
+  // Descarga de la lista del grupo (CSV)
+  const [descargando, setDescargando] = useState<string | null>(null)
+  const [descargaError, setDescargaError] = useState<UiError>(null)
+  const puedeLista = puedeDescargarLista(user?.permisos)
+
   const notify = (msg: string) => {
     setToast(msg)
     setTimeout(() => setToast(null), 4000)
+  }
+
+  /** Descarga la lista del grupo. El servidor valida permiso y ámbito; aquí solo se muestra el resultado real. */
+  const descargarLista = async (grupoId: string) => {
+    setDescargando(grupoId)
+    setDescargaError(null)
+    try {
+      const { blob, nombreArchivo } = await descargarJefeListaGrupo(grupoId)
+      guardarArchivo(blob, nombreArchivo)
+      notify(`Lista descargada: ${nombreArchivo}`)
+    } catch (err) {
+      setDescargaError(toUiError(err, 'Error de conexión al descargar la lista.'))
+    } finally {
+      setDescargando(null)
+    }
   }
 
   const loadGrupos = useCallback(async (pid: string) => {
@@ -166,6 +189,7 @@ export const CurricularOfferView: React.FC = () => {
     setSesionForm(emptySesion)
     setProfesorSel('')
     setInscritos(null)
+    setDescargaError(null)
     try {
       aplicarDetalle(await getJefeGrupoDetalle(grupoId))
     } catch (err) {
@@ -373,15 +397,29 @@ export const CurricularOfferView: React.FC = () => {
       title: '',
       align: 'right',
       render: (g) => (
-        <Button
-          variant="secondary"
-          size="sm"
-          leftIcon={<Settings className="w-3.5 h-3.5" />}
-          onClick={() => abrirGrupo(g.grupoId)}
-          aria-label={`Gestionar grupo ${g.claveGrupo}`}
-        >
-          Gestionar
-        </Button>
+        <div className="flex justify-end gap-2">
+          {puedeLista && (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<Download className="w-3.5 h-3.5" />}
+              onClick={() => descargarLista(g.grupoId)}
+              disabled={descargando !== null}
+              aria-label={`Descargar lista del grupo ${g.claveGrupo}`}
+            >
+              {descargando === g.grupoId ? 'Descargando…' : 'Lista'}
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<Settings className="w-3.5 h-3.5" />}
+            onClick={() => abrirGrupo(g.grupoId)}
+            aria-label={`Gestionar grupo ${g.claveGrupo}`}
+          >
+            Gestionar
+          </Button>
+        </div>
       ),
     },
   ]
@@ -428,6 +466,11 @@ export const CurricularOfferView: React.FC = () => {
         <div role="status" className="p-3 rounded border border-green-200 bg-green-50 text-green-800 text-xs flex items-center gap-2">
           <CheckCircle className="w-4 h-4" />
           {toast}
+        </div>
+      )}
+      {descargaError && !detalleOpen && (
+        <div data-testid="jefe-lista-error">
+          <ErrorLine error={descargaError} />
         </div>
       )}
 
@@ -538,7 +581,21 @@ export const CurricularOfferView: React.FC = () => {
               <span className="text-secondary-slate">Periodo {detalle.periodo.codigo} ({detalle.periodo.estado})</span>
               <span className="text-secondary-slate">Materia {detalle.materia.codigo} · {detalle.materia.creditos} créditos</span>
               <span className="font-mono text-secondary">Inscritos {detalle.inscritos} / {detalle.cupoMaximo ?? '∞'}</span>
+              {puedeLista && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="ml-auto"
+                  leftIcon={<Download className="w-3.5 h-3.5" />}
+                  onClick={() => descargarLista(detalle.grupoId)}
+                  disabled={descargando !== null}
+                  data-testid="jefe-grupo-descargar-lista"
+                >
+                  {descargando === detalle.grupoId ? 'Descargando…' : 'Descargar lista (CSV)'}
+                </Button>
+              )}
             </div>
+            {descargaError && <ErrorLine error={descargaError} />}
 
             {!editable && (
               <p className="p-2 rounded bg-gray-50 border border-border text-secondary-slate">
