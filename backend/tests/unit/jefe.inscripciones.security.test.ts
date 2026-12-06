@@ -253,7 +253,8 @@ describe('Fase 5 — Alumnos e inscripciones del Jefe de Carrera', () => {
       const spy = vi.spyOn(db, 'query').mockResolvedValue(rows([]));
       await runAfterAuth(routeHandlers('get', '/jefe/alumnos'), makeReq(JEFE_ISC, { query: { q: '%' } }), makeRes());
       expect(spy.mock.calls[0][1]?.[1]).toBe('%\\%%');
-      for (const query of [{ q: 'x'.repeat(101) }, { estado: 'ELIMINADO' }, { q: ['a', 'b'] }]) {
+      // q con byte nulo: hallazgo de OWASP ZAP (antes respondía 500 desde PostgreSQL).
+      for (const query of [{ q: 'x'.repeat(101) }, { estado: 'ELIMINADO' }, { q: ['a', 'b'] }, { q: 'a\u0000b' }]) {
         const err = await runAfterAuth(routeHandlers('get', '/jefe/alumnos'), makeReq(JEFE_ISC, { query }), makeRes());
         expectClientError(err, 400);
       }

@@ -53,7 +53,13 @@ function zodMessage(issues: Array<{ code?: string; message?: string }> | undefin
 
 const alumnosQuerySchema = z
   .object({
-    q: z.string().trim().max(100, 'La búsqueda no puede exceder 100 caracteres').optional(),
+    // El byte nulo lo rechaza PostgreSQL con 500; se corta aquí con 400 (hallazgo de OWASP ZAP).
+    q: z
+      .string()
+      .trim()
+      .max(100, 'La búsqueda no puede exceder 100 caracteres')
+      .refine((v) => !v.includes('\u0000'), 'La búsqueda contiene caracteres no válidos')
+      .optional(),
     estado: z.enum(['ACTIVO', 'INACTIVO', 'EGRESADO', 'BAJA'], { error: 'Estado de alumno inválido' }).optional(),
   })
   .strict();
