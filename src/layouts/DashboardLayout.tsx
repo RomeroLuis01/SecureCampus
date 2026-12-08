@@ -99,7 +99,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ role = 'estudi
           label: 'Gestión de Usuarios',
           to: '/admin/usuarios',
           icon: <Users className="w-4 h-4" />,
-          badge: 6,
         },
         {
           label: 'Bitácora de Auditoría',
